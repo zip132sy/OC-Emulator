@@ -2867,6 +2867,9 @@ const Console = (() => {
     input.addEventListener('blur', () => {
       input.value = '';
       btn.classList.remove('active');
+      // A blur can end a composition without a compositionend on some soft keyboards
+      composing = false;
+      composeEndedAt = 0;
     });
 
     // Chinese/Japanese input: the composing text (pinyin etc.) must never reach the
@@ -2878,21 +2881,34 @@ const Console = (() => {
       input.value = SENTINEL;
     });
 
+    // Cancelling the deletion keeps the sentinel in the field. Soft keyboards stop
+    // producing delete events once the hidden field is empty (Android) or need a
+    // refocus (iOS), which made only the first Backspace reach the guest.
+    let lastDeleteAt = 0;
+    input.addEventListener('beforeinput', (e) => {
+      const inputType = e.inputType || '';
+      if (inputType !== 'deleteContentBackward' && inputType !== 'deleteContentForward') return;
+      if (composing) return; // Let the IME delete its own composition text
+      e.preventDefault();
+      lastDeleteAt = Date.now();
+      sendKeyPair(inputType === 'deleteContentForward' ? 0xD3 : 0x0E, 0);
+      // Some engines apply the deletion before the event can be cancelled; refill it
+      setTimeout(() => {
+        if (!composing && input.value.indexOf(SENTINEL) !== 0) resetInput();
+      }, 0);
+    });
+
     input.addEventListener('input', (e) => {
       const inputType = e.inputType || '';
-      // Never clear or forward while composing: it breaks pinyin, Japanese, etc.
-      const isComposeEvent = composing || e.isComposing || inputType === 'insertCompositionText';
-      if (isComposeEvent || (Date.now() - composeEndedAt) < 100) {
-        // Only clean up after the composition has finished; touching the field
-        // during composition makes the IME re-insert the text.
-        if (!isComposeEvent) resetInput();
-        return;
-      }
-      // Backspace/delete usually arrive only as input events, without a usable keydown
-      if (inputType.indexOf('delete') === 0) {
+      // Real deletions must be checked before the composition guards: some Android
+      // keyboards keep reporting isComposing after a composition ended, which used to
+      // swallow the delete and leave the field empty.
+      if (inputType.indexOf('delete') === 0 && inputType.indexOf('Composition') < 0) {
         const isForward = inputType.indexOf('Forward') >= 0;
         const name = isForward ? 'Delete' : 'Backspace';
         resetInput();
+        // Already sent by the beforeinput handler above
+        if (Date.now() - lastDeleteAt < 120) return;
         // Desktop repeats keydown (handled below); only touch keyboards need this path
         if (isTouchDevice()) {
           markKey(name);
@@ -2901,6 +2917,14 @@ const Console = (() => {
           markKey(name);
           sendKeyPair(isForward ? 0xD3 : 0x0E, 0);
         }
+        return;
+      }
+      // Never clear or forward while composing: it breaks pinyin, Japanese, etc.
+      const isComposeEvent = composing || e.isComposing || inputType === 'insertCompositionText';
+      if (isComposeEvent || (Date.now() - composeEndedAt) < 100) {
+        // Only clean up after the composition has finished; touching the field
+        // during composition makes the IME re-insert the text.
+        if (!isComposeEvent) resetInput();
         return;
       }
 
