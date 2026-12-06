@@ -2737,17 +2737,28 @@ const Console = (() => {
     if (!view.vkbdRows) return;
     view.vkbdRows.querySelectorAll('.vkbd-key[data-mod]').forEach((el) => {
       el.classList.toggle('active', !!view.vkMods[el.dataset.mod]);
+      el.classList.toggle('latched', !!(view.vkLatched && view.vkLatched[el.dataset.mod]));
     });
   }
+
+  const MOD_KEYS = ['ctrl', 'alt', 'shift'];
 
   // Press a modifier down in the guest right away: the guest only sees it as held
   // while a key_down has been sent, so Alt / Ctrl can then also be used with the
   // screen (Alt + drag) and not just with the next key press.
   function pressModifier(view, vmName, mod) {
     if (!view.vkMods) return;
-    // A modifier is one-shot: pressing another one first releases the old one
-    for (const m of Object.keys(VKBD_MODS)) {
-      if (m !== mod && view.vkMods[m]) {
+    // A tap on a latched modifier releases the latch again
+    if (view.vkLatched && view.vkLatched[mod]) {
+      sendInput(vmName, { event: 'key_up', char: VKBD_MODS[mod].char, code: VKBD_MODS[mod].code });
+      view.vkLatched[mod] = false;
+      view.vkMods[mod] = false;
+      updateVkbdMods(view);
+      return;
+    }
+    // Short press = one-shot: pressing another one first releases the old one
+    for (const m of MOD_KEYS) {
+      if (m !== mod && view.vkMods[m] && !(view.vkLatched && view.vkLatched[m])) {
         sendInput(vmName, { event: 'key_up', char: VKBD_MODS[m].char, code: VKBD_MODS[m].code });
         view.vkMods[m] = false;
       }
@@ -2758,17 +2769,44 @@ const Console = (() => {
     updateVkbdMods(view);
   }
 
-  // Release every held modifier (panel closed, key pressed, view torn down) so a
-  // latched Alt never leaks into later input.
-  function releaseModifiers(view, vmName) {
+  // Long press latches the modifier: it stays down for as many keys (or screen
+  // drags) as needed until it is pressed again.
+  function latchModifier(view, vmName, mod) {
     if (!view.vkMods) return;
-    let changed = false;
-    for (const m of Object.keys(VKBD_MODS)) {
-      if (view.vkMods[m]) {
+    if (!view.vkLatched) view.vkLatched = { ctrl: false, alt: false, shift: false };
+    if (view.vkLatched[mod]) {
+      sendInput(vmName, { event: 'key_up', char: VKBD_MODS[mod].char, code: VKBD_MODS[mod].code });
+      view.vkLatched[mod] = false;
+      view.vkMods[mod] = false;
+      updateVkbdMods(view);
+      return;
+    }
+    for (const m of MOD_KEYS) {
+      if (m !== mod && view.vkMods[m] && !view.vkLatched[m]) {
         sendInput(vmName, { event: 'key_up', char: VKBD_MODS[m].char, code: VKBD_MODS[m].code });
         view.vkMods[m] = false;
-        changed = true;
       }
+    }
+    if (!view.vkMods[mod]) {
+      sendInput(vmName, { event: 'key_down', char: VKBD_MODS[mod].char, code: VKBD_MODS[mod].code });
+    }
+    view.vkMods[mod] = true;
+    view.vkLatched[mod] = true;
+    updateVkbdMods(view);
+  }
+
+  // Release held modifiers: one-shot ones after a key press, latched ones as well
+  // when the panel closes so nothing can stay stuck in the guest.
+  function releaseModifiers(view, vmName, includeLatched) {
+    if (!view.vkMods) return;
+    let changed = false;
+    for (const m of MOD_KEYS) {
+      const latched = !!(view.vkLatched && view.vkLatched[m]);
+      if (!view.vkMods[m] || (latched && !includeLatched)) continue;
+      sendInput(vmName, { event: 'key_up', char: VKBD_MODS[m].char, code: VKBD_MODS[m].code });
+      view.vkMods[m] = false;
+      if (latched) view.vkLatched[m] = false;
+      changed = true;
     }
     if (changed) updateVkbdMods(view);
   }
@@ -2779,9 +2817,9 @@ const Console = (() => {
     if (key.alpha && (!!view.vkMods.shift !== !!view.vkMods.caps)) ch = key.ch - 32;
     sendInput(vmName, { event: 'key_down', char: ch, code: key.c });
     sendInput(vmName, { event: 'key_up', char: ch, code: key.c });
-    // Modifiers were already pressed when they were tapped; consume them now.
-    // Caps Lock is a latch and stays on until it is pressed again.
-    releaseModifiers(view, vmName);
+    // Modifiers were already pressed when they were tapped; consume the one-shot
+    // ones now. Latched modifiers and Caps Lock stay on.
+    releaseModifiers(view, vmName, false);
   }
 
   function bindVirtualKeyboard(view, vmName) {
@@ -2790,6 +2828,7 @@ const Console = (() => {
     const rowsEl = view.vkbdRows;
     if (!btn || !panel || !rowsEl) return;
     view.vkMods = { ctrl: false, alt: false, shift: false, caps: false };
+    view.vkLatched = { ctrl: false, alt: false, shift: false };
 
     rowsEl.innerHTML = VKBD_ROWS.map((row, r) =>
       '<div class="vkbd-row">' + row.map((k, i) =>
@@ -2804,7 +2843,7 @@ const Console = (() => {
       btn.classList.toggle('active', open);
       panel.setAttribute('aria-hidden', open ? 'false' : 'true');
       // Never leave a latched Alt / Ctrl down in the guest once the panel is gone
-      if (!open) releaseModifiers(view, vmName);
+      if (!open) releaseModifiers(view, vmName, true);
       // While the soft keyboard is up iOS Safari keeps the visual viewport scrolled,
       // and taps on this fixed panel can then land somewhere else entirely. Closing
       // the panel button therefore dismisses the IME first.
@@ -2850,30 +2889,54 @@ const Console = (() => {
     // finger that moved is treated as a scroll of the panel and presses nothing.
     let touchPress = null;
     let lastTouchAt = 0;
+    let longTimer = null;
     const TOUCH_SLOP = 10;
+    const LONG_PRESS_MS = 500;
+    const clearLong = () => {
+      if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+    };
     rowsEl.addEventListener('touchstart', (e) => {
       const el = e.target.closest('.vkbd-key');
       const t = e.changedTouches && e.changedTouches[0];
-      touchPress = el && t ? { el, x: t.clientX, y: t.clientY } : null;
+      touchPress = el && t ? { el, x: t.clientX, y: t.clientY, long: false } : null;
+      clearLong();
+      if (!touchPress) return;
+      // Long press on Ctrl / Alt / Shift latches it, a short tap applies it once
+      const key = VKBD_ROWS[Number(el.dataset.r)][Number(el.dataset.i)];
+      if (!key || !key.mod || key.mod === 'caps') return;
+      const mod = key.mod;
+      longTimer = setTimeout(() => {
+        longTimer = null;
+        if (!touchPress || touchPress.el !== el) return;
+        touchPress.long = true;
+        latchModifier(view, vmName, mod);
+        if (navigator.vibrate) {
+          try { navigator.vibrate(15); } catch (err) { /* ignore */ }
+        }
+      }, LONG_PRESS_MS);
     }, { passive: true });
     rowsEl.addEventListener('touchmove', (e) => {
       if (!touchPress) return;
       const t = e.changedTouches && e.changedTouches[0];
       if (!t) return;
       if (Math.abs(t.clientX - touchPress.x) > TOUCH_SLOP || Math.abs(t.clientY - touchPress.y) > TOUCH_SLOP) {
+        clearLong();
         touchPress = null;
       }
     }, { passive: true });
-    rowsEl.addEventListener('touchcancel', () => { touchPress = null; });
+    rowsEl.addEventListener('touchcancel', () => { clearLong(); touchPress = null; });
     rowsEl.addEventListener('touchend', (e) => {
       const press = touchPress;
       touchPress = null;
+      clearLong();
       if (!press) return;
       const t = e.changedTouches && e.changedTouches[0];
       if (t && (Math.abs(t.clientX - press.x) > TOUCH_SLOP || Math.abs(t.clientY - press.y) > TOUCH_SLOP)) return;
       // Keeps the browser from also synthesising a click (and from moving focus)
       e.preventDefault();
       lastTouchAt = Date.now();
+      // A long press already latched the modifier, do not also apply it once
+      if (press.long) return;
       activate(press.el);
     }, { passive: false });
 
