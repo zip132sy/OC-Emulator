@@ -668,7 +668,10 @@ html.touch-only .console-canvas-wrap.fullscreen .vkbd-btn {
   top: calc(48px + env(safe-area-inset-top, 0px));
 }
 .vkbd {
-  position: fixed;
+  /* Anchored to the canvas area instead of the viewport: iOS Safari clips (and
+     mis-hit-tests) fixed elements nested in an overflow:hidden ancestor, which made
+     taps on the keys land nowhere. In fullscreen the wrap already fills the screen. */
+  position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
