@@ -2780,6 +2780,12 @@ const Console = (() => {
       panel.classList.toggle('open', open);
       btn.classList.toggle('active', open);
       panel.setAttribute('aria-hidden', open ? 'false' : 'true');
+      // While the soft keyboard is up iOS Safari keeps the visual viewport scrolled,
+      // and taps on this fixed panel can then land somewhere else entirely. Closing
+      // the panel button therefore dismisses the IME first.
+      if (open && view.imeInput && document.activeElement === view.imeInput) {
+        try { view.imeInput.blur(); } catch (err) { /* ignore */ }
+      }
     };
 
     btn.addEventListener('mousedown', (e) => e.stopPropagation());
@@ -2795,10 +2801,7 @@ const Console = (() => {
       });
     }
 
-    rowsEl.addEventListener('click', (e) => {
-      const el = e.target.closest('.vkbd-key');
-      if (!el) return;
-      e.stopPropagation();
+    const activate = (el) => {
       const key = VKBD_ROWS[Number(el.dataset.r)][Number(el.dataset.i)];
       if (!key) return;
       if (key.mod) {
@@ -2812,6 +2815,48 @@ const Console = (() => {
         return;
       }
       sendVkbdKey(view, vmName, key);
+    };
+
+    // Mobile browsers (notably iOS Safari) can drop the synthesized click for taps
+    // inside a fixed, scrollable overlay, which left F1-F12, the arrows and other
+    // keys dead while the rest of the UI worked. Activate on touchend instead; a
+    // finger that moved is treated as a scroll of the panel and presses nothing.
+    let touchPress = null;
+    let lastTouchAt = 0;
+    const TOUCH_SLOP = 10;
+    rowsEl.addEventListener('touchstart', (e) => {
+      const el = e.target.closest('.vkbd-key');
+      const t = e.changedTouches && e.changedTouches[0];
+      touchPress = el && t ? { el, x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    rowsEl.addEventListener('touchmove', (e) => {
+      if (!touchPress) return;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      if (Math.abs(t.clientX - touchPress.x) > TOUCH_SLOP || Math.abs(t.clientY - touchPress.y) > TOUCH_SLOP) {
+        touchPress = null;
+      }
+    }, { passive: true });
+    rowsEl.addEventListener('touchcancel', () => { touchPress = null; });
+    rowsEl.addEventListener('touchend', (e) => {
+      const press = touchPress;
+      touchPress = null;
+      if (!press) return;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (t && (Math.abs(t.clientX - press.x) > TOUCH_SLOP || Math.abs(t.clientY - press.y) > TOUCH_SLOP)) return;
+      // Keeps the browser from also synthesising a click (and from moving focus)
+      e.preventDefault();
+      lastTouchAt = Date.now();
+      activate(press.el);
+    }, { passive: false });
+
+    rowsEl.addEventListener('click', (e) => {
+      const el = e.target.closest('.vkbd-key');
+      if (!el) return;
+      e.stopPropagation();
+      // A tap already handled by touchend must not send the key twice
+      if (Date.now() - lastTouchAt < 600) return;
+      activate(el);
     });
   }
 
