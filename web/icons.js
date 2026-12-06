@@ -56,6 +56,9 @@
     check: '<path d="M2 8l4 5L14 3" fill="none" stroke="currentColor" stroke-width="2.5"/>',
     cross: '<path d="M3 3l10 10M13 3L3 13" fill="none" stroke="currentColor" stroke-width="2.5"/>',
     refresh: '<path d="M13 8a5 5 0 1 1-1.6-3.7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13.6 1.4v4h-4z"/>',
+    // File tree: two stacked chevrons = unfold / fold every folder
+    expandAll: '<g fill="none" stroke="currentColor" stroke-width="2"><path d="M3 2.5L8 7.5l5-5"/><path d="M3 8.5L8 13.5l5-5"/></g>',
+    collapseAll: '<g fill="none" stroke="currentColor" stroke-width="2"><path d="M3 13.5L8 8.5l5 5"/><path d="M3 7.5L8 2.5l5 5"/></g>',
   };
 
   // Emoji / pictographic symbols -> icon name

@@ -57,8 +57,8 @@ const DiskEditor = (() => {
               <button class="btn disk-tree-lock-btn" data-action="unlock" id="disk-tree-unlock-${cssEsc(diskPath)}" title="${I18N.t('disk.unlock')}">${I18N.t('disk.unlock')}</button>
               <button class="btn disk-tree-lock-btn" data-action="lock" id="disk-tree-lock-${cssEsc(diskPath)}" title="${I18N.t('disk.lock')}">${I18N.t('disk.lock')}</button>
               <button class="btn btn-warn disk-tree-extra-btn" data-action="format" id="disk-tree-format-${cssEsc(diskPath)}" title="${I18N.t('disk.format')}">${I18N.t('disk.format')}</button>
-              <button class="btn btn-icon" title="${I18N.t('disk.expand-all')}" data-action="expand-all" id="disk-expand-all-${cssEsc(diskPath)}">⊞</button>
-              <button class="btn btn-icon" title="${I18N.t('disk.collapse-all')}" data-action="collapse-all" id="disk-collapse-all-${cssEsc(diskPath)}">⊟</button>
+              <button class="btn btn-icon" title="${I18N.t('disk.expand-all')}" data-action="expand-all" id="disk-expand-all-${cssEsc(diskPath)}" data-icon="expandAll"></button>
+              <button class="btn btn-icon" title="${I18N.t('disk.collapse-all')}" data-action="collapse-all" id="disk-collapse-all-${cssEsc(diskPath)}" data-icon="collapseAll"></button>
             </div>
             <div class="disk-search-box">
               <input type="text" id="disk-search-${cssEsc(diskPath)}" placeholder="${I18N.t('disk.search')}" value="${escapeHTML(session.searchQuery)}">
