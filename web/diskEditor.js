@@ -57,6 +57,7 @@ const DiskEditor = (() => {
               <button class="btn disk-tree-lock-btn" data-action="unlock" id="disk-tree-unlock-${cssEsc(diskPath)}" title="${I18N.t('disk.unlock')}">${I18N.t('disk.unlock')}</button>
               <button class="btn disk-tree-lock-btn" data-action="lock" id="disk-tree-lock-${cssEsc(diskPath)}" title="${I18N.t('disk.lock')}">${I18N.t('disk.lock')}</button>
               <button class="btn btn-warn disk-tree-extra-btn" data-action="format" id="disk-tree-format-${cssEsc(diskPath)}" title="${I18N.t('disk.format')}">${I18N.t('disk.format')}</button>
+              <button class="btn disk-tree-extra-btn" data-action="tree-mirror" id="disk-tree-mirror-${cssEsc(diskPath)}" title="${I18N.t('disk.mirror-title')}">${I18N.t('disk.mirror')}</button>
               <button class="btn btn-icon" title="${I18N.t('disk.expand-all')}" data-action="expand-all" id="disk-expand-all-${cssEsc(diskPath)}" data-icon="expandAll"></button>
               <button class="btn btn-icon" title="${I18N.t('disk.collapse-all')}" data-action="collapse-all" id="disk-collapse-all-${cssEsc(diskPath)}" data-icon="collapseAll"></button>
             </div>
@@ -72,9 +73,9 @@ const DiskEditor = (() => {
           <div class="disk-file-toolbar">
             <span id="disk-label-${cssEsc(diskPath)}">${I18N.t('disk.label-prefix')}${escapeHTML(diskPath)}</span>
             <div class="spacer"></div>
-            <button class="btn" data-action="mirror" id="disk-mirror-${cssEsc(diskPath)}">${I18N.t('disk.mirror')}</button>
-            <button class="btn btn-primary" data-action="unlock" id="disk-unlock-${cssEsc(diskPath)}">${I18N.t('disk.unlock')}</button>
-            <button class="btn" data-action="lock" id="disk-lock-${cssEsc(diskPath)}">${I18N.t('disk.lock')}</button>
+            <button class="btn disk-editor-mirror-btn" data-action="mirror" id="disk-mirror-${cssEsc(diskPath)}">${I18N.t('disk.mirror')}</button>
+            <button class="btn btn-primary disk-editor-lock-btn" data-action="unlock" id="disk-unlock-${cssEsc(diskPath)}">${I18N.t('disk.unlock')}</button>
+            <button class="btn disk-editor-lock-btn" data-action="lock" id="disk-lock-${cssEsc(diskPath)}">${I18N.t('disk.lock')}</button>
             <button class="btn btn-warn disk-format-btn" data-action="format" id="disk-format-${cssEsc(diskPath)}">${I18N.t('disk.format')}</button>
             <button class="btn btn-icon disk-viewer-close" data-action="close-viewer" id="disk-close-viewer-${cssEsc(diskPath)}" title="${I18N.t('disk.close-viewer')}">✕</button>
           </div>
@@ -118,9 +119,11 @@ const DiskEditor = (() => {
     // On mobile the content area floats, so the tree header also offers lock / unlock
     pane.querySelector(`#disk-tree-unlock-${cssEsc(diskPath)}`).addEventListener('click', () => unlock(diskPath));
     pane.querySelector(`#disk-tree-lock-${cssEsc(diskPath)}`).addEventListener('click', () => lock(diskPath));
-    // Format lives at the disk level on mobile (tree header), not on the file editor
+    // Format / mirror live at the disk level on mobile (tree header), not on the file editor
     const treeFormatBtn = pane.querySelector(`#disk-tree-format-${cssEsc(diskPath)}`);
     if (treeFormatBtn) treeFormatBtn.addEventListener('click', () => format(diskPath));
+    const treeMirrorBtn = pane.querySelector(`#disk-tree-mirror-${cssEsc(diskPath)}`);
+    if (treeMirrorBtn) treeMirrorBtn.addEventListener('click', () => openMirrorDialog(diskPath, vm));
 
     const actionsBar = pane.querySelector(`#disk-file-actions-${cssEsc(diskPath)}`);
     actionsBar.querySelector('button[data-action="save"]').addEventListener('click', () => saveCurrent(diskPath));

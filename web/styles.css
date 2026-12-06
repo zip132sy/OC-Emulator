@@ -2225,9 +2225,12 @@ html.touch-only .console-canvas-wrap.fullscreen .vkbd-btn {
   .disk-viewer-close { display: inline-flex; }
   /* 手机端内容区是悬浮窗口, 锁定 / 解锁入口放在文件树头部, 始终可见 */
   .disk-tree-lock-btn { display: inline-flex; }
-  /* 格式化属于磁盘级操作: 放在文件树头部, 不再重复出现在文件编辑器工具栏 */
+  /* 格式化 / 镜像模式属于磁盘级操作: 放在文件树头部, 不再重复出现在文件编辑器工具栏 */
   .disk-tree-extra-btn { display: inline-flex; }
   .disk-file-toolbar .disk-format-btn { display: none; }
+  /* 文件编辑器只保留与文件编辑相关的操作; 磁盘级操作在文件树头部 */
+  .disk-file-toolbar .disk-editor-mirror-btn,
+  .disk-file-toolbar .disk-editor-lock-btn { display: none; }
 
   /* 日志: 独立成底部抽屉, 不参与画布列布局, 展开后有足够高度看完整内容 */
   .log-panel {
