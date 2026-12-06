@@ -34,7 +34,9 @@
     mouse: '<rect x="5" y="1" width="6" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="7" y="3" width="2" height="3"/>',
     keyboard: '<rect x="1" y="4" width="14" height="8" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3" y="6" width="2" height="2"/><rect x="6" y="6" width="2" height="2"/><rect x="9" y="6" width="2" height="2"/><rect x="12" y="6" width="2" height="2"/><rect x="4" y="9.5" width="8" height="2"/>',
     package: '<path fill-rule="evenodd" d="M2 3h12v11H2zM7 3h2v11H7zM2 8h12v2H2z"/>',
-    mirror: '<ellipse cx="8" cy="6.5" rx="4.5" ry="5.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="7" y="12" width="2" height="3"/><rect x="5" y="14" width="6" height="2"/>',
+    // Mirror mode: two overlapping phones (like the MIUI "second space" icon).
+    // The back phone is an open outline so only the part that sticks out is drawn.
+    mirror: '<path d="M6 4V1h7v11H9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><rect x="2" y="4" width="7" height="11" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4.4" y="12.4" width="2.2" height="1"/>',
     cube: '<path d="M8 1l6 3v8l-6 3-6-3V4z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2 4l6 3 6-3M8 7v8" fill="none" stroke="currentColor" stroke-width="1.5"/>',
     laptop: '<rect x="2" y="2" width="12" height="8" fill="none" stroke="currentColor" stroke-width="2"/><rect x="0" y="12" width="16" height="2"/><rect x="7" y="11" width="2" height="1"/>',
     pickaxe: '<path d="M3.5 12.5l7-7" stroke="currentColor" stroke-width="3" fill="none"/><path d="M8 2c3 .2 5 2 6 5l-2.4.8C10.8 4.7 9.4 4 7 4z"/>',
