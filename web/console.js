@@ -2676,7 +2676,7 @@ const Console = (() => {
       { l: 'Esc', c: 0x01, w: 1.4 },
       { l: 'F1', c: 0x3B }, { l: 'F2', c: 0x3C }, { l: 'F3', c: 0x3D }, { l: 'F4', c: 0x3E },
       { l: 'F5', c: 0x3F }, { l: 'F6', c: 0x40 }, { l: 'F7', c: 0x41 }, { l: 'F8', c: 0x42 },
-      { l: 'F9', c: 0x43 }, { l: 'F10', c: 0x44 }, { l: 'F11', c: 0x45 }, { l: 'F12', c: 0x46 },
+      { l: 'F9', c: 0x43 }, { l: 'F10', c: 0x44 }, { l: 'F11', c: 0x57 }, { l: 'F12', c: 0x58 },
     ],
     [
       { l: '`', c: 0x29, ch: 0x60 },
@@ -2740,25 +2740,48 @@ const Console = (() => {
     });
   }
 
-  function sendVkbdKey(view, vmName, key) {
-    const held = Object.keys(VKBD_MODS).filter((m) => view.vkMods[m]);
-    for (const m of held) {
-      sendInput(vmName, { event: 'key_down', char: VKBD_MODS[m].char, code: VKBD_MODS[m].code });
+  // Press a modifier down in the guest right away: the guest only sees it as held
+  // while a key_down has been sent, so Alt / Ctrl can then also be used with the
+  // screen (Alt + drag) and not just with the next key press.
+  function pressModifier(view, vmName, mod) {
+    if (!view.vkMods) return;
+    // A modifier is one-shot: pressing another one first releases the old one
+    for (const m of Object.keys(VKBD_MODS)) {
+      if (m !== mod && view.vkMods[m]) {
+        sendInput(vmName, { event: 'key_up', char: VKBD_MODS[m].char, code: VKBD_MODS[m].code });
+        view.vkMods[m] = false;
+      }
     }
+    const on = !view.vkMods[mod];
+    view.vkMods[mod] = on;
+    sendInput(vmName, { event: on ? 'key_down' : 'key_up', char: VKBD_MODS[mod].char, code: VKBD_MODS[mod].code });
+    updateVkbdMods(view);
+  }
+
+  // Release every held modifier (panel closed, key pressed, view torn down) so a
+  // latched Alt never leaks into later input.
+  function releaseModifiers(view, vmName) {
+    if (!view.vkMods) return;
+    let changed = false;
+    for (const m of Object.keys(VKBD_MODS)) {
+      if (view.vkMods[m]) {
+        sendInput(vmName, { event: 'key_up', char: VKBD_MODS[m].char, code: VKBD_MODS[m].code });
+        view.vkMods[m] = false;
+        changed = true;
+      }
+    }
+    if (changed) updateVkbdMods(view);
+  }
+
+  function sendVkbdKey(view, vmName, key) {
     let ch = key.ch || 0;
     // Caps Lock acts like a latched shift: shift + caps gives lowercase again
     if (key.alpha && (!!view.vkMods.shift !== !!view.vkMods.caps)) ch = key.ch - 32;
     sendInput(vmName, { event: 'key_down', char: ch, code: key.c });
     sendInput(vmName, { event: 'key_up', char: ch, code: key.c });
-    for (const m of held.slice().reverse()) {
-      sendInput(vmName, { event: 'key_up', char: VKBD_MODS[m].char, code: VKBD_MODS[m].code });
-    }
-    // Modifiers are one-shot, so the next press does not carry Ctrl/Shift by accident.
+    // Modifiers were already pressed when they were tapped; consume them now.
     // Caps Lock is a latch and stays on until it is pressed again.
-    if (held.length) {
-      view.vkMods = { ctrl: false, alt: false, shift: false, caps: view.vkMods.caps };
-      updateVkbdMods(view);
-    }
+    releaseModifiers(view, vmName);
   }
 
   function bindVirtualKeyboard(view, vmName) {
@@ -2780,6 +2803,8 @@ const Console = (() => {
       panel.classList.toggle('open', open);
       btn.classList.toggle('active', open);
       panel.setAttribute('aria-hidden', open ? 'false' : 'true');
+      // Never leave a latched Alt / Ctrl down in the guest once the panel is gone
+      if (!open) releaseModifiers(view, vmName);
       // While the soft keyboard is up iOS Safari keeps the visual viewport scrolled,
       // and taps on this fixed panel can then land somewhere else entirely. Closing
       // the panel button therefore dismisses the IME first.
@@ -2804,14 +2829,16 @@ const Console = (() => {
     const activate = (el) => {
       const key = VKBD_ROWS[Number(el.dataset.r)][Number(el.dataset.i)];
       if (!key) return;
-      if (key.mod) {
-        view.vkMods[key.mod] = !view.vkMods[key.mod];
+      if (key.mod === 'caps') {
+        view.vkMods.caps = !view.vkMods.caps;
         updateVkbdMods(view);
         // Caps Lock is latched by the guest as well, so it gets a normal press
-        if (key.mod === 'caps') {
-          sendInput(vmName, { event: 'key_down', char: 0, code: 0x3A });
-          sendInput(vmName, { event: 'key_up', char: 0, code: 0x3A });
-        }
+        sendInput(vmName, { event: 'key_down', char: 0, code: 0x3A });
+        sendInput(vmName, { event: 'key_up', char: 0, code: 0x3A });
+        return;
+      }
+      if (key.mod) {
+        pressModifier(view, vmName, key.mod);
         return;
       }
       sendVkbdKey(view, vmName, key);
@@ -3545,7 +3572,9 @@ const Console = (() => {
     if (map[e.code] != null) return map[e.code];
     if (e.code && e.code.startsWith('F')) {
       const n = parseInt(e.code.substring(1), 10);
-      if (n >= 1 && n <= 12) return 0x3A + n;  // F1=0x3B, F2=0x3C, ...
+      if (n >= 1 && n <= 10) return 0x3A + n;   // F1=0x3B .. F10=0x44
+      if (n === 11) return 0x57;                // F11
+      if (n === 12) return 0x58;                // F12
     }
     // Unknown printable characters use code 0 and travel through the char field only
     if (e.key && e.key.length === 1) {
