@@ -3177,6 +3177,13 @@ const Console = (() => {
   const LONG_PRESS_MS = 500;
   const LONG_PRESS_DIST = 15;
 
+  // Virtual mouse hold-to-drag. The ring is shown only after the finger has been
+  // really still for a moment, so double taps and pointer drags never show it,
+  // and any real movement cancels the hold for the rest of the gesture.
+  const VM_HOLD_ARM_MS = 780;
+  const VM_HOLD_RING_DELAY_MS = 300;
+  const VM_HOLD_CANCEL_PX = 8;
+
   function clearLongPress(view) {
     if (view._lpTimer) {
       clearTimeout(view._lpTimer);
@@ -3254,12 +3261,13 @@ const Console = (() => {
     const el = view.vmouseHold;
     if (!el) return;
     const started = performance.now();
+    const duration = VM_HOLD_ARM_MS - VM_HOLD_RING_DELAY_MS;
     const tick = (now) => {
       if (view._vmGesture !== gesture) {
         view._vmHoldRaf = null;
         return;
       }
-      const p = gesture.dragging ? 1 : Math.min(1, (now - started) / LONG_PRESS_MS);
+      const p = gesture.dragging ? 1 : Math.min(1, (now - started) / duration);
       el.style.setProperty('--p', p.toFixed(3));
       el.classList.toggle('armed', p >= 1);
       positionHoldIndicator(view);
@@ -3327,6 +3335,10 @@ const Console = (() => {
       clearTimeout(view._vmLpTimer);
       view._vmLpTimer = null;
     }
+    if (view._vmRingTimer) {
+      clearTimeout(view._vmRingTimer);
+      view._vmRingTimer = null;
+    }
     view._vmGesture = null;
     stopHoldIndicator(view);
   }
@@ -3348,16 +3360,21 @@ const Console = (() => {
       startLy: local ? local.ly : 0,
       startNx: view._vmCursor ? view._vmCursor.nx : 0.5,
       startNy: view._vmCursor ? view._vmCursor.ny : 0.5,
-      moved: false, rightFired: false, dragging: false, lastPt: null,
+      moved: false, armCancelled: false, dragging: false, lastPt: null,
     };
     // Holding still for a moment presses the right button: moving afterwards drags,
     // releasing drops. Without movement the guest simply sees a right click.
-    showHoldIndicator(view);
-    animateHoldIndicator(view, view._vmGesture);
+    view._vmRingTimer = setTimeout(() => {
+      view._vmRingTimer = null;
+      const g = view._vmGesture;
+      if (!g || g.moved || g.armCancelled) return;
+      showHoldIndicator(view);
+      animateHoldIndicator(view, g);
+    }, VM_HOLD_RING_DELAY_MS);
     view._vmLpTimer = setTimeout(() => {
       view._vmLpTimer = null;
       const g = view._vmGesture;
-      if (!g || g.moved) return;
+      if (!g || g.moved || g.armCancelled) return;
       g.dragging = true;
       const pt = virtualCursorPoint(view);
       if (pt) {
@@ -3365,7 +3382,7 @@ const Console = (() => {
         sendInput(vmName, { event: 'touch', ...pt, btn: 1 });
       }
       if (view.vmouseHold) view.vmouseHold.classList.add('armed');
-    }, LONG_PRESS_MS);
+    }, VM_HOLD_ARM_MS);
   }
 
   function moveVirtualMouse(view, vmName, touch) {
@@ -3373,16 +3390,23 @@ const Console = (() => {
     if (!g) return;
     const dx = touch.clientX - g.startX;
     const dy = touch.clientY - g.startY;
-    if (!g.moved && dx * dx + dy * dy > VMOUSE_SLOP * VMOUSE_SLOP) {
-      g.moved = true;
+    const dist2 = dx * dx + dy * dy;
+    // Any real movement means this gesture is a pointer drag, so the hold is off
+    // for good: the ring never appears and the drag can no longer be armed.
+    if (!g.dragging && !g.armCancelled && dist2 > VM_HOLD_CANCEL_PX * VM_HOLD_CANCEL_PX) {
+      g.armCancelled = true;
+      if (view._vmRingTimer) {
+        clearTimeout(view._vmRingTimer);
+        view._vmRingTimer = null;
+      }
       if (view._vmLpTimer) {
         clearTimeout(view._vmLpTimer);
         view._vmLpTimer = null;
       }
-      // Moving before the hold completed cancels the drag, so hide the ring
-      if (!g.dragging) stopHoldIndicator(view);
+      stopHoldIndicator(view);
     }
     // Small jitter while tapping must not move the pointer
+    if (!g.moved && dist2 > VMOUSE_SLOP * VMOUSE_SLOP) g.moved = true;
     if (!g.moved) return;
     const local = virtualLocalAt(view, touch.clientX, touch.clientY);
     if (!local || !local.boxW || !local.boxH) return;
@@ -3414,6 +3438,10 @@ const Console = (() => {
       clearTimeout(view._vmLpTimer);
       view._vmLpTimer = null;
     }
+    if (view._vmRingTimer) {
+      clearTimeout(view._vmRingTimer);
+      view._vmRingTimer = null;
+    }
     stopHoldIndicator(view);
     // Finish the held right button where the pointer ended up
     if (g.dragging) {
@@ -3422,7 +3450,7 @@ const Console = (() => {
       return;
     }
     // A pointer drag only moved the pointer, nothing to click
-    if (g.moved || g.rightFired) return;
+    if (g.moved) return;
     clickVirtualCursor(view, vmName, 0);
   }
 
