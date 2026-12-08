@@ -627,6 +627,30 @@ html.show-vmouse .vmouse-btn { display: flex; }
   pointer-events: none;
   z-index: 3;
 }
+/* 虚拟鼠标长按: 指针右上角的小圆环, 按住时填充, 填满表示已按住右键进入拖动 */
+.vmouse-hold {
+  position: absolute;
+  display: none;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 4;
+  transform: translate(0, 0);
+  background: conic-gradient(#4bd67e calc(var(--p, 0) * 360deg), rgba(255, 255, 255, 0.18) 0);
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.75);
+}
+.vmouse-hold::after {
+  content: '';
+  position: absolute;
+  inset: 2.5px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.7);
+}
+.vmouse-hold.armed {
+  box-shadow: 0 0 6px rgba(75, 214, 126, 0.9);
+}
 /* 虚拟键盘: 触屏设备的完整键盘 (手机软键盘缺少 F1-F12 等按键)。
    手机/平板上占用输入法按钮下方的位置; 带触屏的电脑上输入法按钮不显示,
    它直接顶替输入法按钮的位置 (见下方 html.touch-only 覆盖) */

@@ -293,6 +293,7 @@ const Console = (() => {
           <div class="canvas-stage" id="canvas-stage-${cssEsc(vmName)}">
             <canvas id="console-canvas-${cssEsc(vmName)}" width="720" height="400"></canvas>
             <div class="vmouse-pointer" id="vmouse-pointer-${cssEsc(vmName)}" aria-hidden="true"></div>
+            <div class="vmouse-hold" id="vmouse-hold-${cssEsc(vmName)}" aria-hidden="true"></div>
             <div class="paused-overlay" id="paused-overlay-${cssEsc(vmName)}" style="display:none;">
               <div class="paused-text">${t('paused.overlay')}</div>
               <div class="paused-hint">${t('paused.overlay.hint')}</div>
@@ -354,6 +355,7 @@ const Console = (() => {
     view.vkbdClose = pane.querySelector(`#vkbd-close-${cssEsc(vmName)}`);
     view.vmouseBtn = pane.querySelector(`#vmouse-btn-${cssEsc(vmName)}`);
     view.vmousePointer = pane.querySelector(`#vmouse-pointer-${cssEsc(vmName)}`);
+    view.vmouseHold = pane.querySelector(`#vmouse-hold-${cssEsc(vmName)}`);
     view.fpsEl = pane.querySelector(`#fps-${cssEsc(vmName)}`);
     if (view.fpsEl) view.fpsEl.style.display = showFps ? '' : 'none';
 
@@ -3211,6 +3213,59 @@ const Console = (() => {
 
   function hideVirtualPointer(view) {
     if (view.vmousePointer) view.vmousePointer.style.display = 'none';
+    stopHoldIndicator(view);
+  }
+
+  // Small ring at the pointer's top-right corner: it fills while the finger stays
+  // down and stays full once the right button is held for a drag.
+  function positionHoldIndicator(view) {
+    const el = view.vmouseHold;
+    const canvas = view.canvas;
+    const cur = view._vmCursor;
+    if (!el || !canvas || !cur) return;
+    const x = canvas.offsetLeft + cur.nx * canvas.offsetWidth;
+    const y = canvas.offsetTop + cur.ny * canvas.offsetHeight;
+    el.style.left = (x + 10) + 'px';
+    el.style.top = Math.max(0, y - 15) + 'px';
+  }
+
+  function showHoldIndicator(view) {
+    const el = view.vmouseHold;
+    if (!el) return;
+    el.style.display = 'block';
+    el.style.setProperty('--p', '0');
+    el.classList.remove('armed');
+    positionHoldIndicator(view);
+  }
+
+  function stopHoldIndicator(view) {
+    if (view._vmHoldRaf) {
+      cancelAnimationFrame(view._vmHoldRaf);
+      view._vmHoldRaf = null;
+    }
+    const el = view.vmouseHold;
+    if (!el) return;
+    el.style.display = 'none';
+    el.classList.remove('armed');
+    el.style.setProperty('--p', '0');
+  }
+
+  function animateHoldIndicator(view, gesture) {
+    const el = view.vmouseHold;
+    if (!el) return;
+    const started = performance.now();
+    const tick = (now) => {
+      if (view._vmGesture !== gesture) {
+        view._vmHoldRaf = null;
+        return;
+      }
+      const p = gesture.dragging ? 1 : Math.min(1, (now - started) / LONG_PRESS_MS);
+      el.style.setProperty('--p', p.toFixed(3));
+      el.classList.toggle('armed', p >= 1);
+      positionHoldIndicator(view);
+      view._vmHoldRaf = requestAnimationFrame(tick);
+    };
+    view._vmHoldRaf = requestAnimationFrame(tick);
   }
 
   // Canvas-local point of a client position (kept as a ratio so resizes are handled)
@@ -3273,6 +3328,7 @@ const Console = (() => {
       view._vmLpTimer = null;
     }
     view._vmGesture = null;
+    stopHoldIndicator(view);
   }
 
   function startVirtualMouse(view, vmName, touch) {
@@ -3292,15 +3348,23 @@ const Console = (() => {
       startLy: local ? local.ly : 0,
       startNx: view._vmCursor ? view._vmCursor.nx : 0.5,
       startNy: view._vmCursor ? view._vmCursor.ny : 0.5,
-      moved: false, rightFired: false,
+      moved: false, rightFired: false, dragging: false, lastPt: null,
     };
-    // Long press = right click at the pointer
+    // Holding still for a moment presses the right button: moving afterwards drags,
+    // releasing drops. Without movement the guest simply sees a right click.
+    showHoldIndicator(view);
+    animateHoldIndicator(view, view._vmGesture);
     view._vmLpTimer = setTimeout(() => {
       view._vmLpTimer = null;
       const g = view._vmGesture;
       if (!g || g.moved) return;
-      g.rightFired = true;
-      clickVirtualCursor(view, vmName, 1);
+      g.dragging = true;
+      const pt = virtualCursorPoint(view);
+      if (pt) {
+        g.lastPt = pt;
+        sendInput(vmName, { event: 'touch', ...pt, btn: 1 });
+      }
+      if (view.vmouseHold) view.vmouseHold.classList.add('armed');
     }, LONG_PRESS_MS);
   }
 
@@ -3315,6 +3379,8 @@ const Console = (() => {
         clearTimeout(view._vmLpTimer);
         view._vmLpTimer = null;
       }
+      // Moving before the hold completed cancels the drag, so hide the ring
+      if (!g.dragging) stopHoldIndicator(view);
     }
     // Small jitter while tapping must not move the pointer
     if (!g.moved) return;
@@ -3327,6 +3393,17 @@ const Console = (() => {
       ny: Math.max(0, Math.min(1, g.startNy + (local.ly - g.startLy) / local.boxH)),
     };
     paintVirtualCursor(view);
+    // Right button is held: every new cursor cell goes to the guest as a drag
+    if (g.dragging) {
+      const pt = virtualCursorPoint(view);
+      if (pt) {
+        const last = g.lastPt;
+        if (!last || last.px !== pt.px || last.py !== pt.py) {
+          g.lastPt = pt;
+          sendInput(vmName, { event: 'drag', ...pt, btn: 1 });
+        }
+      }
+    }
   }
 
   function endVirtualMouse(view, vmName, touch) {
@@ -3337,7 +3414,14 @@ const Console = (() => {
       clearTimeout(view._vmLpTimer);
       view._vmLpTimer = null;
     }
-    // A drag only moved the pointer, and the long press already sent its right click
+    stopHoldIndicator(view);
+    // Finish the held right button where the pointer ended up
+    if (g.dragging) {
+      const pt = virtualCursorPoint(view) || g.lastPt;
+      if (pt) sendInput(vmName, { event: 'drop', ...pt, btn: 1 });
+      return;
+    }
+    // A pointer drag only moved the pointer, nothing to click
     if (g.moved || g.rightFired) return;
     clickVirtualCursor(view, vmName, 0);
   }
