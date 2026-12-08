@@ -190,11 +190,13 @@ const DiskEditor = (() => {
       const info = await App.api(`disks/${diskApiPath(diskPath)}/info`);
       const session = getSession(diskPath);
       session.info = info;
-      // A protected image stays locked; editing is allowed once this session
-      // has been verified with the password (sessionUnlocked).
-      const open = !info.locked || info.sessionUnlocked;
+      // A protected .ocd stays locked and hides its body; editing is allowed once
+      // this session has been verified. A floppy's locked flag is only a read-only
+      // marker and its body is always readable, so its tree is shown either way
+      // (edit actions still require unlocking).
+      const open = info.isFloppy || !info.locked || info.sessionUnlocked;
       if (open) {
-        renderUnlocked(diskPath);
+        syncLockButtons(diskPath, info.locked === true && !info.sessionUnlocked);
         loadTree(diskPath);
       } else {
         renderLocked(diskPath);
@@ -218,10 +220,6 @@ const DiskEditor = (() => {
       </div>
     `;
     syncLockButtons(diskPath, true);
-  }
-
-  function renderUnlocked(diskPath) {
-    syncLockButtons(diskPath, false);
   }
 
   // Keep both lock buttons (content toolbar and tree header) in the same enabled state
