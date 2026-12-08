@@ -1,6 +1,6 @@
 # Mods 统一组件（Robot / Drone / Microcontroller）
 
-> 本文档对应 `mods.lua`（v1.0.0），由 `oc-emulator.lua` 在启动时加载并注册为 `mods` 组件。
+> 本文档对应 `mods.lua`（v1.1.0），由 `oc-emulator.lua` 在启动时加载并注册为 `mods` 组件。Mods 设备还会注册原版组件名（`robot` / `drone` / `microcontroller`）与升级组件。
 
 ---
 
@@ -19,6 +19,7 @@
   - [4.3 单片机组件 (component microcontroller)](#43-单片机组件-component-microcontroller)
   - [4.4 机器人高层 API (require("robot") 风格)](#44-机器人高层-api-requirerobot-风格)
   - [4.5 Mods 扩展 API](#45-mods-扩展-api)
+  - [4.6 原版组件名与升级组件](#46-原版组件名与升级组件)
 - [5. 命名空间与扁平别名](#5-命名空间与扁平别名)
 - [6. 扩展 API 速查](#6-扩展-api-速查)
 - [7. 示例](#7-示例)
@@ -81,7 +82,7 @@ Mods 默认对每台虚拟机启用。若要关闭，在对应 `vms/<名称>/con
 ```lua
 local mods = require("mods")
 
-print(mods.name(), mods.getVersion())      -- Mods  1.0.0
+print(mods.name(), mods.getVersion())      -- Mods  1.1.0
 
 -- 在正前方放一块石头，再尝试移动
 mods.world.setBlock(0, 0, 1, "stone")
@@ -143,10 +144,10 @@ print(mods.help())
 | 方面 | OpenComputers 原版 | 本模拟器 |
 |------|--------------------|----------|
 | 世界 | Minecraft 真实世界 | 内置虚拟世界 `mods.world`，方块、液体、容器、实体、掉落物都由脚本创建 |
-| 移动限制 | 受重力、飞行高度、方块碰撞影响 | 不做重力与飞行高度限制，只检查目标格是否被实体或实心方块阻挡，以及是否超出世界边界（默认 ±256） |
-| `detect` 语义 | 无人机对可穿过方块也返回 `true`，按设备区分 | 统一采用机器人语义：`air` / `solid` / `liquid` / `replaceable` / `passable` / `entity` |
-| `swing` | 检查方块硬度与工具等级 | 不检查硬度与工具等级；装备工具时每次消耗 1 点耐久 |
-| 物品栏 | 可升级，含工具腰带 | 固定 16 格，没有工具腰带；外部 `getInventory(side)` 在左/右侧返回空表 |
+| 移动限制 | 受重力、飞行高度、方块碰撞影响 | 不做重力；机器人受 `flightHeight`（默认 8，`setFlightHeight(0)` 可关闭）与方块碰撞限制，无人机不受限 |
+| `detect` 语义 | 无人机对可穿过方块也返回 `true`，按设备区分 | 已按设备区分：机器人返回是否阻挡；无人机只要不是空气就返回 `true`（`passable` / `replaceable` 也为 `true`） |
+| `swing` | 检查方块硬度与工具等级 | `bedrock` 等不可破坏；装备了工具但类型不匹配（如斧头挖石头）时失败；每次成功消耗 1 点耐久。空手仍可挖掘以保持兼容 |
+| 物品栏 | 可升级，含工具腰带 | 主物品栏格数可配置；外部视图为 4 格工具腰带 + 主物品栏，右侧只暴露工具腰带、左侧为空；`inventory_controller.equip()` 可换装工具 |
 | 流体 | 完整流体模型 | 简化模型：默认 1000mB 容量，储罐默认容量 16000mB |
 | 持久化 | 世界与设备状态存档 | **不跨 VM 重启持久化** |
 | 无人机推进 | 由服务器 tick 推进 | 依赖 `os.clock()`（VM 的 CPU 时间），查询 `getOffset()` / `getVelocity()` 时自动推进 |
@@ -388,6 +389,43 @@ print(mods.getVersion())
 | `mods.map(name)` | 按原版名称查询映射目标，例如 `mods.map("robot.move")`。 |
 | `mods.help([kind])` | 可直接 `print` 的中文映射帮助。 |
 | `mods.listAPIs()` | 全部可调用 API 名称。 |
+| `mods.getFlightHeight()` / `mods.setFlightHeight(n)` | 读取 / 设置机器人悬停高度限制（0 = 不限制）。 |
+| `mods.getUpgrades()` | 本设备提供的升级组件名称列表。 |
+| `mods.listComponents()` | 本设备注册到组件总线的全部组件类型。 |
+| `mods.world.setSign(x,y,z,text)` | 放置一个可被 `sign` 升级读写的告示牌。 |
+
+### 4.6 原版组件名与升级组件
+
+独立 Mods 设备（`Mods/` 目录中的 robot / drone / microcontroller）启动时，除 `component.mods` 外还会注册：
+
+- 原版主组件：设备类型为 `robot` / `drone` / `microcontroller` 时，注册同名 `component.robot` / `component.drone` / `component.microcontroller`，方法签名与 OpenComputers 完全一致。
+- 升级组件：`inventory_controller`、`tank_controller`、`navigation`、`geolyzer`、`sign`、`world_sensor`、`motion_sensor`。
+- `require("robot")`：返回 `mods.robot`，即 OpenOS 的机器人高层 API（`forward` / `turnLeft` / `dropDown` 等）。
+
+```lua
+local component = require("component")
+local robot = require("robot")
+
+robot.forward()
+print(component.robot.name())
+print(component.inventory_controller.getStackInInternalSlot(1))
+print(component.geolyzer.scan(1, 0)[1])
+component.sign.setValue("hello")
+```
+
+升级组件方法：
+
+| 组件 | 方法 |
+|------|------|
+| `inventory_controller` | `getInventorySize`, `getStackInSlot`, `getStackInInternalSlot`, `dropIntoSlot`, `suckFromSlot`, `equip`, `unequip`, `store`, `storeInternal`, `compareToDatabase`, `compareStacks`, `getSlotMaxStackSize`, `getSlotStackSize`, `getInventoryName`, `getComparatorInput` |
+| `tank_controller` | `getTankCapacity`, `getTankLevel`, `getFluidInTank`, `getFluidInInternalTank`, `getTankCapacityInSlot`, `getTankLevelInSlot`, `getFluidInTankInSlot`, `drain`, `fill` |
+| `navigation` | `getPosition`, `getFacing`, `getRange`, `findWaypoints` |
+| `geolyzer` | `scan`, `analyze`, `store`, `detect`, `canSeeSky`, `isSunVisible` |
+| `sign` | `getValue`, `setValue` |
+| `world_sensor` | `isGasPresent`, `getGravity`, `hasBreathableAtmosphere`, `getWindLevel` |
+| `motion_sensor` | `getSensitivity`, `setSensitivity` |
+
+普通虚拟机默认只注册 `mods`，不会伪装成机器人；只有 `Mods/` 设备会注册上述原版组件名。
 
 ---
 
@@ -1050,7 +1088,9 @@ modem.broadcast(PORT, { op = "discover" })
 | `discover` / `info` | 返回名称、类型、无线地址 |
 | `move` | 机器人：`direction`；无人机：`dx/dy/dz` |
 | `turn` | `clockwise = true/false` |
-| `invoke` | `method` + `args`，可调用任意 `mods` API |
+| `invoke` | `method` + `args`，可调用任意 `mods` API；带 `component` 时调用该升级组件 |
+| `components` | 返回本设备注册的组件类型列表 |
+| `api` | 返回 `mods.listAPIs()` |
 | `shutdown` / `reboot` | 关闭 / 重启 Mod 设备 |
 | 其它 | 直接写方法名，例如 `{ op = "forward" }` 或 `{ op = "detect", side = 3 }` |
 
@@ -1071,9 +1111,10 @@ modem.broadcast(PORT, { op = "discover" })
 - 设备管理：[`lib/modsManager.js`](./lib/modsManager.js)
 - 核电站模型：[`lib/reactor.js`](./lib/reactor.js)
 - 核电站 GUI：[`web/reactorView.js`](./web/reactorView.js)
-- 加载与注册：[`oc-emulator.lua`](./oc-emulator.lua)（启动时 `require("mods")`，注册为 `mods` 组件，并预加载到 `package.loaded`）
+- 加载与注册：[`oc-emulator.lua`](./oc-emulator.lua)（启动时 `require("mods")`，注册 `mods` 与原版组件名 / 升级组件，并预加载 `mods`、`robot` 到 `package.loaded`）
 - 控制面板：[`web/modView.js`](./web/modView.js)、[`web/app.js`](./web/app.js)
 - 配置 API：`GET/PUT /api/mods/:name/efi`（EFI 读写）、`GET/PUT /api/mods/:name/config`（硬件读写）、`GET/PUT /api/mods/:name/reactor`（核电站布局）
+- 调用 API：`GET /api/mods/:name/components`（组件列表）、`POST /api/mods/:name/invoke`（`{ method, args, component? }`，异步下发到设备）
 - 依赖修复清单：[`lib/repair.js`](./lib/repair.js) 已加入 `mods.lua`、`mods-efi.lua`、`lib/modsManager.js`、`lib/reactor.js`、`web/modView.js`、`web/reactorView.js`
 - 已通过 Lua 5.1 / Lua 5.3 语法检查、组件单元测试、Mod 设备端到端测试（创建 → 内置 EFI 启动 → 状态上报 → 本地命令 → T1 无线往返 → 停止/删除），以及浏览器中的 3D / 物品 / 控制台标签页验证。
 

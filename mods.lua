@@ -24,7 +24,7 @@ local mods = {}
 -- Device state (populated in resetState below)
 local state
 
-local VERSION = "1.0.0"
+local VERSION = "1.1.0"
 mods.type = "mods"
 mods.tier = 3
 mods.version = VERSION
@@ -215,6 +215,13 @@ local function resetState()
     energy = 100,
     maxEnergy = 100,
 
+    -- OpenComputers robots may only hover `flightHeight` blocks above a solid surface
+    flightHeight = 8,
+    -- Navigation upgrade range (blocks from the map origin)
+    navigationRange = 1000,
+    -- Motion sensor threshold (blocks per second)
+    motionSensitivity = 30,
+
     -- Whether double-clicking the device panel in the control panel goes fullscreen
     doubleClickFullscreen = true,
   }
@@ -389,6 +396,33 @@ end
 -- ============================================================
 -- Shared robot / drone actions
 -- ============================================================
+local function solidAt(x, y, z)
+  local b = world.blocks[posKey(x, y, z)]
+  if not b then return false end
+  local _, blocking = classifyBlock(b)
+  return blocking
+end
+
+-- Highest solid block at or below y; the emulated world has an implicit floor at y = -1
+local function supportBelow(x, y, z)
+  for yy = y - 1, -1, -1 do
+    if solidAt(x, yy, z) then return yy end
+  end
+  return -1
+end
+
+-- A robot may move when it stands on something, is at ground level, or can climb
+-- along an adjacent solid face (OpenComputers flight rules, simplified).
+local function hasSupport(x, y, z)
+  if y <= 0 then return true end
+  if solidAt(x, y - 1, z) then return true end
+  for s = 0, 5 do
+    local dx, dy, dz = sideVector(s)
+    if dx and solidAt(x + dx, y + dy, z + dz) then return true end
+  end
+  return false
+end
+
 local function robotMove(side)
   local dx, dy, dz = sideVector(side)
   if not dx then return nil, "invalid side" end
@@ -401,6 +435,12 @@ local function robotMove(side)
   local kind, blocking = classifyBlock(b)
   if blocking then
     return nil, "impossible move: blocked by " .. tostring(b and b.name or kind)
+  end
+
+  if state.flightHeight and state.flightHeight > 0 and not hasSupport(tx, ty, tz) then
+    if ty - supportBelow(tx, ty, tz) > state.flightHeight then
+      return nil, "impossible move: too high"
+    end
   end
 
   state.pos.x, state.pos.y, state.pos.z = tx, ty, tz
@@ -637,6 +677,18 @@ function mods.turn(clockwise)
   return true
 end
 
+function mods.getFlightHeight()
+  return state.flightHeight
+end
+
+-- 0 disables the hover limit (useful for free-flight test worlds)
+function mods.setFlightHeight(value)
+  local n = toInt(value)
+  if not n or n < 0 then return nil, "non-negative integer expected" end
+  state.flightHeight = n
+  return n
+end
+
 -- ============================================================
 -- Tools
 -- ============================================================
@@ -861,21 +913,33 @@ end
 
 function mods.getInventory(side)
   local s = normalizeSide(side)
-  -- No tool belt: left side exposes no slots, right side (tool belt) is empty
-  if side ~= nil and (s == 4 or s == 5) then return {} end
   local out = {}
-  for i = 1, state.inventorySize do
-    local st = state.inv[i]
-    if st then
-      out[#out + 1] = {
-        slot = i,
-        name = st.name,
-        count = st.count,
-        maxCount = stackMax(st.name),
-        meta = st.meta or 0,
-      }
-    end
+
+  local function add(slot, st)
+    if not st then return end
+    out[#out + 1] = {
+      slot = slot,
+      name = st.name,
+      count = st.count,
+      maxCount = stackMax(st.name),
+      meta = st.meta or 0,
+    }
   end
+
+  -- No side: internal main inventory (used by the control panel)
+  if side == nil then
+    for i = 1, state.inventorySize do add(i, state.inv[i]) end
+    return out
+  end
+  if not s then return out end
+
+  -- External view: slots 1-4 are the tool belt, 5+ the main inventory.
+  -- Left shares nothing, right shares the tool belt only.
+  if s == 5 then return out end
+  add(1, state.tool)
+  add(2, state.offhand)
+  if s == 4 then return out end
+  for i = 1, state.inventorySize do add(4 + i, state.inv[i]) end
   return out
 end
 
@@ -1009,6 +1073,10 @@ function mods.detect(side)
   local tx, ty, tz, b = targetBlock(s)
   if world.entities[posKey(tx, ty, tz)] then return true, "entity" end
   local kind, blocking = classifyBlock(b)
+  -- OpenComputers drones report passable blocks as blocking too
+  if state.deviceType == "drone" then
+    return b ~= nil, kind
+  end
   return blocking, kind
 end
 
@@ -1024,6 +1092,25 @@ function mods.compare(side, fuzzy)
   return (b.meta or 0) == (st.meta or 0)
 end
 
+-- Approximate block hardness (used by swing and the geolyzer upgrade)
+local BLOCK_HARDNESS = {
+  bedrock = -1, obsidian = 50, stone = 1.5, cobblestone = 2, dirt = 0.5,
+  grass = 0.6, sand = 0.5, gravel = 0.6, clay = 0.6, snow = 0.2,
+  wood = 2, log = 2, planks = 2, leaves = 0.2, glass = 0.3,
+  coal_ore = 3, iron_ore = 3, gold_ore = 3, diamond_ore = 3, redstone_ore = 3,
+  lapis_ore = 3, emerald_ore = 3, chest = 2.5, sign = 1,
+}
+
+-- Harvest tool required by common blocks; bare hands stay allowed for compatibility
+local BLOCK_TOOL = {
+  stone = "pickaxe", cobblestone = "pickaxe", obsidian = "pickaxe",
+  coal_ore = "pickaxe", iron_ore = "pickaxe", gold_ore = "pickaxe",
+  diamond_ore = "pickaxe", redstone_ore = "pickaxe", lapis_ore = "pickaxe",
+  emerald_ore = "pickaxe",
+  wood = "axe", log = "axe", planks = "axe",
+  dirt = "shovel", grass = "shovel", sand = "shovel", gravel = "shovel", clay = "shovel",
+}
+
 function mods.swing(side, face, sneaky)
   tick()
   local ok, err = ensureRunning()
@@ -1035,6 +1122,13 @@ function mods.swing(side, face, sneaky)
   local tx, ty, tz, b = targetBlock(s)
   if not b then return false, "air" end
   if b.liquid then return false, "liquid" end
+  local name = tostring(b.name or ""):lower()
+  if BLOCK_HARDNESS[name] == -1 then return false, "unbreakable block" end
+  local need = BLOCK_TOOL[name]
+  if need and state.tool then
+    local tool = tostring(state.tool.name or ""):lower()
+    if not tool:find(need, 1, true) then return false, "tool cannot harvest block" end
+  end
 
   world.blocks[posKey(tx, ty, tz)] = nil
   local dropName = b.drop or b.name
@@ -1299,6 +1393,8 @@ function mods.getState()
     selectedTank = state.selectedTank,
     energy = state.energy,
     maxEnergy = state.maxEnergy,
+    flightHeight = state.flightHeight,
+    upgrades = mods.getUpgrades(),
     doubleClickFullscreen = state.doubleClickFullscreen == true,
   }
 end
@@ -1502,6 +1598,18 @@ function mods.world.dump()
   }
 end
 
+-- Create a sign block readable/writable through the sign upgrade
+function mods.world.setSign(x, y, z, text)
+  x, y, z = toInt(x), toInt(y), toInt(z)
+  if not x or not y or not z then return nil, "x, y, z expected" end
+  if not inBounds(x, y, z) then return nil, "out of world bounds" end
+  local b = makeBlock("sign", 0)
+  b.solid = false  -- signs are passable, like in OpenComputers
+  b.signText = tostring(text or "")
+  world.blocks[posKey(x, y, z)] = b
+  return true
+end
+
 -- Top-level shortcuts (same as mods.world)
 function mods.setBlock(x, y, z, name, meta)
   return mods.world.setBlock(x, y, z, name, meta)
@@ -1517,6 +1625,542 @@ end
 
 function mods.clearWorld()
   return mods.world.clear()
+end
+
+-- ============================================================
+-- Hardware upgrade components
+-- inventory_controller / tank_controller / navigation / geolyzer /
+-- sign / world_sensor / motion_sensor
+-- ============================================================
+local UPGRADE_NAMES = {
+  "inventory_controller", "tank_controller", "navigation",
+  "geolyzer", "sign", "world_sensor", "motion_sensor",
+}
+
+function mods.getUpgrades()
+  local out = {}
+  for i = 1, #UPGRADE_NAMES do out[i] = UPGRADE_NAMES[i] end
+  return out
+end
+
+local function stackInfo(st)
+  if not st then return nil end
+  return {
+    name = st.name,
+    label = st.name,
+    size = st.count,
+    maxSize = stackMax(st.name),
+    damage = toInt(st.meta) or 0,
+    maxDamage = 0,
+    hasTag = false,
+  }
+end
+
+-- OpenComputers exposes the robot inventory as four tool belt slots followed by
+-- the main inventory. The right side shares the tool belt only, the left side
+-- shares nothing. Slots 1-4 are the tool belt, 5+ is the main inventory.
+local function externalSlots(side)
+  local s = normalizeSide(side)
+  if not s then return nil end
+  if s == 5 then return {} end
+  local out = { [1] = state.tool, [2] = state.offhand }
+  if s == 4 then return out end
+  for i = 1, state.inventorySize do
+    if state.inv[i] then out[4 + i] = state.inv[i] end
+  end
+  return out
+end
+
+local function externalStack(side, slot)
+  local slots = externalSlots(side)
+  if not slots then return nil end
+  return slots[toInt(slot) or -1]
+end
+
+local function chestAt(side)
+  local s = normalizeSide(side)
+  if not s then return nil end
+  if s == 2 or s == 4 or s == 5 then return nil end
+  local _, _, _, b = targetBlock(s)
+  if not b or not b.inventory then return nil end
+  return b.inventory
+end
+
+local function liquidAt(side)
+  local s = normalizeSide(side)
+  if not s then return nil end
+  local _, _, _, b = targetBlock(s)
+  if not b or not b.liquid then return nil end
+  return b
+end
+
+local function toolFromItem(st)
+  if not st then return nil end
+  local maxDur = TOOL_DURABILITY[st.name]
+  return { name = st.name, count = st.count, durability = maxDur, maxDurability = maxDur }
+end
+
+local function toolItem(t)
+  if not t then return nil end
+  return { name = t.name, count = t.count or 1, meta = 0 }
+end
+
+-- In-memory database used by inventory_controller.store* and geolyzer.store
+local databases = {}
+local function databaseStore(address, slot, info)
+  if type(address) ~= "string" or address == "" then return false end
+  local db = databases[address]
+  if not db then db = {}; databases[address] = db end
+  db[toInt(slot) or -1] = deepCopy(info)
+  return true
+end
+
+local function databaseGet(address, slot)
+  local db = databases[address]
+  if not db then return nil end
+  return db[toInt(slot) or -1]
+end
+
+-- ---------- inventory_controller ----------
+mods.inventory_controller = {}
+local ic = mods.inventory_controller
+
+function ic.getInventorySize(side)
+  local s = normalizeSide(side)
+  if not s then return nil, "invalid side" end
+  if s == 2 then return 4 + state.inventorySize end
+  if s == 4 then return 4 end
+  if s == 5 then return 0 end
+  local inv = chestAt(s)
+  if not inv then return nil, "no inventory" end
+  return inv.size
+end
+
+function ic.getStackInSlot(side, slot)
+  local s = normalizeSide(side)
+  if not s then return nil, "invalid side" end
+  if s == 2 then
+    local st = externalStack(s, slot)
+    return st and stackInfo(st) or nil
+  end
+  local inv = chestAt(s)
+  if not inv then return nil, "no inventory" end
+  local st = inv.slots[toInt(slot) or -1]
+  return st and stackInfo(st) or nil
+end
+
+function ic.getStackInInternalSlot(slot)
+  local st = invGet(slot)
+  return st and stackInfo(st) or nil
+end
+
+function ic.dropIntoSlot(side, slot, count)
+  local s = normalizeSide(side)
+  if not s then return nil, "invalid side" end
+  if s == 2 or s == 4 or s == 5 then return false, "cannot access own inventory" end
+  local inv = chestAt(s)
+  if not inv then return false, "no inventory" end
+  local from = state.inv[state.selected]
+  if not from then return false, "no item selected" end
+  local target = toInt(slot)
+  if not target or target < 1 or target > inv.size then return false, "invalid slot" end
+  local st = inv.slots[target]
+  local n = math.min(toInt(count) or from.count, from.count)
+  if st then
+    if st.name ~= from.name or (st.meta or 0) ~= (from.meta or 0) then return false, "slot occupied" end
+    n = math.min(n, stackMax(st.name) - st.count)
+  end
+  if n <= 0 then return false, "no space" end
+  if st then
+    st.count = st.count + n
+  else
+    inv.slots[target] = { name = from.name, count = n, meta = from.meta or 0 }
+  end
+  invRemove(state.selected, n)
+  return true
+end
+
+function ic.suckFromSlot(side, slot, count)
+  local s = normalizeSide(side)
+  if not s then return nil, "invalid side" end
+  if s == 2 or s == 4 or s == 5 then return false, "cannot access own inventory" end
+  local inv = chestAt(s)
+  if not inv then return false, "no inventory" end
+  local target = toInt(slot)
+  if not target or target < 1 or target > inv.size then return false, "invalid slot" end
+  local st = inv.slots[target]
+  if not st then return false, "empty slot" end
+  local added = invAdd(st.name, math.min(toInt(count) or st.count, st.count), st.meta, state.selected)
+  if added <= 0 then return false, "inventory full" end
+  st.count = st.count - added
+  if st.count <= 0 then inv.slots[target] = nil end
+  return true
+end
+
+-- Swap the selected inventory slot with the tool slot (OpenComputers tool belt)
+function ic.equip()
+  local st = state.inv[state.selected]
+  if not st and not state.tool then return false end
+  local old = state.tool
+  if st then
+    state.tool = toolFromItem(st)
+    state.inv[state.selected] = toolItem(old)
+  else
+    state.inv[state.selected] = toolItem(old)
+    state.tool = nil
+  end
+  return true
+end
+
+function ic.unequip()
+  if not state.tool then return false end
+  if invAdd(state.tool.name, state.tool.count or 1, 0) <= 0 then return false, "inventory full" end
+  state.tool = nil
+  return true
+end
+
+function ic.store(side, slot, dbAddress, dbSlot)
+  local info = ic.getStackInSlot(side, slot)
+  if not info then return false end
+  return databaseStore(dbAddress, dbSlot, info)
+end
+
+function ic.storeInternal(slot, dbAddress, dbSlot)
+  local info = ic.getStackInInternalSlot(slot)
+  if not info then return false end
+  return databaseStore(dbAddress, dbSlot, info)
+end
+
+function ic.compareToDatabase(slot, dbAddress, dbSlot)
+  local info = ic.getStackInInternalSlot(slot)
+  local ref = databaseGet(dbAddress, dbSlot)
+  if not info or not ref then return false end
+  return info.name == ref.name and info.damage == ref.damage
+end
+
+function ic.compareStacks(side, slotA, slotB)
+  local a = ic.getStackInSlot(side, slotA)
+  local b = ic.getStackInSlot(side, slotB)
+  if not a or not b then return false end
+  return a.name == b.name and a.damage == b.damage
+end
+
+function ic.getSlotMaxStackSize(side, slot)
+  local info = ic.getStackInSlot(side, slot)
+  return info and info.maxSize or 0
+end
+
+function ic.getSlotStackSize(side, slot)
+  local info = ic.getStackInSlot(side, slot)
+  return info and info.size or 0
+end
+
+function ic.getInventoryName(side)
+  local s = normalizeSide(side)
+  if not s then return nil, "invalid side" end
+  if s == 2 then return state.name end
+  local inv = chestAt(s)
+  if not inv then return nil, "no inventory" end
+  return "inventory"
+end
+
+function ic.getComparatorInput(side)
+  local s = normalizeSide(side)
+  if not s then return nil, "invalid side" end
+  local used, total = 0, 0
+  if s == 2 then
+    total = state.inventorySize
+    for i = 1, total do if state.inv[i] then used = used + 1 end end
+  else
+    local inv = chestAt(s)
+    if not inv then return nil, "no inventory" end
+    total = inv.size
+    for i = 1, total do if inv.slots[i] then used = used + 1 end end
+  end
+  if total <= 0 then return 0 end
+  return math.floor(used / total * 15)
+end
+
+-- ---------- tank_controller ----------
+mods.tank_controller = {}
+local tc = mods.tank_controller
+
+local function tankAt(side)
+  local s = normalizeSide(side)
+  if not s then return nil end
+  if s == 2 then return state.tanks[state.selectedTank] end
+  return liquidAt(s)
+end
+
+function tc.getTankCapacity(side)
+  local t = tankAt(side)
+  if not t then return nil, "no tank" end
+  return t.capacity
+end
+
+function tc.getTankLevel(side)
+  local t = tankAt(side)
+  if not t then return nil, "no tank" end
+  return t.amount
+end
+
+function tc.getFluidInTank(side)
+  local t = tankAt(side)
+  if not t or not t.fluid or t.amount <= 0 then return nil end
+  return { name = t.fluid, label = t.fluid, amount = t.amount }
+end
+
+function tc.getFluidInInternalTank(slot)
+  local st = invGet(slot)
+  if not st or not st.fluid then return nil end
+  return { name = st.fluid, label = st.fluid, amount = st.fluidAmount or st.amount or 0 }
+end
+
+function tc.getTankCapacityInSlot(slot)
+  local st = invGet(slot)
+  if not st then return 0 end
+  return tonumber(st.tankCapacity or st.capacity) or 0
+end
+
+function tc.getTankLevelInSlot(slot)
+  local st = invGet(slot)
+  if not st then return 0 end
+  return tonumber(st.fluidAmount or st.amount) or 0
+end
+
+function tc.getFluidInTankInSlot(slot)
+  return tc.getFluidInInternalTank(slot)
+end
+
+-- Move fluid from a tank item in the selected slot into the selected tank
+function tc.drain(amount)
+  local tank = state.tanks[state.selectedTank]
+  local st = state.inv[state.selected]
+  if not tank or not st then return false end
+  local fluid = st.fluid
+  local have = tonumber(st.fluidAmount or st.amount) or 0
+  if not fluid or have <= 0 then return false end
+  if tank.amount > 0 and tank.fluid ~= fluid then return false end
+  local n = math.min(toInt(amount) or 1000, have, tank.capacity - tank.amount)
+  if n <= 0 then return false end
+  tank.fluid = fluid
+  tank.amount = tank.amount + n
+  local left = have - n
+  st.fluidAmount, st.amount = left, left
+  if left <= 0 then st.fluid = nil end
+  return true
+end
+
+-- Move fluid from the selected tank into a tank item in the selected slot
+function tc.fill(amount)
+  local tank = state.tanks[state.selectedTank]
+  local st = state.inv[state.selected]
+  if not tank or not st then return false end
+  if tank.amount <= 0 or not tank.fluid then return false end
+  local cap = tonumber(st.tankCapacity or st.capacity) or 0
+  local have = tonumber(st.fluidAmount or st.amount) or 0
+  if st.fluid and st.fluid ~= tank.fluid then return false end
+  if cap <= 0 then return false end
+  local n = math.min(toInt(amount) or 1000, tank.amount, cap - have)
+  if n <= 0 then return false end
+  st.fluid = tank.fluid
+  st.fluidAmount, st.amount = have + n, have + n
+  tank.amount = tank.amount - n
+  if tank.amount <= 0 then
+    tank.amount = 0
+    tank.fluid = nil
+  end
+  return true
+end
+
+-- ---------- navigation ----------
+mods.navigation = {}
+local nav = mods.navigation
+-- Absolute side of each facing: 1=south(3) 2=west(4) 3=north(2) 4=east(5)
+local FACING_SIDE = { [1] = 3, [2] = 4, [3] = 2, [4] = 5 }
+
+function nav.getPosition()
+  tick()
+  local x = math.floor(state.pos.x)
+  local y = math.floor(state.pos.y)
+  local z = math.floor(state.pos.z)
+  if math.abs(x) > state.navigationRange or math.abs(z) > state.navigationRange then
+    return nil, "out of range"
+  end
+  return x, y, z
+end
+
+function nav.getFacing()
+  tick()
+  return FACING_SIDE[state.facing]
+end
+
+function nav.getRange()
+  return state.navigationRange
+end
+
+function nav.findWaypoints(range)
+  local r = math.abs(toInt(range) or 16)
+  local out = {}
+  for k, b in pairs(world.blocks) do
+    if b.name == "waypoint" then
+      local sx, sy, sz = k:match("^(-?%d+),(-?%d+),(-?%d+)$")
+      if sx then
+        local dx = tonumber(sx) - math.floor(state.pos.x)
+        local dy = tonumber(sy) - math.floor(state.pos.y)
+        local dz = tonumber(sz) - math.floor(state.pos.z)
+        if math.abs(dx) <= r and math.abs(dy) <= r and math.abs(dz) <= r then
+          out[#out + 1] = {
+            position = { dx, dy, dz },
+            redstone = tonumber(b.redstone) or 0,
+            label = b.label or "",
+          }
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- ---------- geolyzer ----------
+mods.geolyzer = {}
+local geo = mods.geolyzer
+
+local function hardnessOfBlock(b)
+  if not b then return 0 end
+  if b.liquid or b.replaceable then return 0 end
+  local h = BLOCK_HARDNESS[tostring(b.name or ""):lower()]
+  if h == nil then return 1 end
+  if h < 0 then return 64 end
+  return h
+end
+
+function geo.scan(x, z, y, w, d, h, options)
+  -- The options table may be passed in place of the optional size arguments
+  if type(y) == "table" then options, y, w, d, h = y, nil, nil, nil, nil end
+  if type(w) == "table" then options, w, d, h = w, nil, nil, nil end
+  if type(d) == "table" then options, d, h = d, nil, nil end
+  x = toInt(x) or 0
+  z = toInt(z) or 0
+  y = toInt(y) or 0
+  w = math.max(1, toInt(w) or 1)
+  d = math.max(1, toInt(d) or 1)
+  h = math.max(1, toInt(h) or 1)
+  local ox = math.floor(state.pos.x) + x
+  local oy = math.floor(state.pos.y) + y
+  local oz = math.floor(state.pos.z) + z
+  local out = {}
+  local i = 0
+  for yy = 0, h - 1 do
+    for zz = 0, d - 1 do
+      for xx = 0, w - 1 do
+        i = i + 1
+        if i <= 64 then
+          out[i] = hardnessOfBlock(world.blocks[posKey(ox + xx, oy + yy, oz + zz)])
+        end
+      end
+    end
+  end
+  for j = 1, 64 do
+    if out[j] == nil then out[j] = 0 end
+  end
+  return out
+end
+
+function geo.analyze(side)
+  local s = normalizeSide(side)
+  if not s then return nil, "invalid side" end
+  local _, _, _, b = targetBlock(s)
+  if not b then return nil, "air" end
+  return {
+    name = b.name,
+    metadata = b.meta or 0,
+    hardness = hardnessOfBlock(b),
+    liquid = b.liquid or false,
+  }
+end
+
+function geo.store(side, dbAddress, dbSlot)
+  local info = geo.analyze(side)
+  if not info then return false end
+  return databaseStore(dbAddress, dbSlot, info)
+end
+
+function geo.detect(side)
+  return mods.detect(side)
+end
+
+function geo.canSeeSky()
+  local x = math.floor(state.pos.x)
+  local y = math.floor(state.pos.y)
+  local z = math.floor(state.pos.z)
+  for yy = y + 1, world.limit do
+    local b = world.blocks[posKey(x, yy, z)]
+    if b and not b.liquid and not b.replaceable then
+      local name = tostring(b.name):lower()
+      if name ~= "glass" and name ~= "air" then return false end
+    end
+  end
+  return true
+end
+
+function geo.isSunVisible()
+  if not geo.canSeeSky() then return false end
+  local hour = math.floor((os.time() % 86400) / 3600)
+  return hour >= 6 and hour < 18
+end
+
+-- ---------- sign ----------
+mods.sign = {}
+
+function mods.sign.getValue()
+  local _, _, _, b = targetBlock(3)
+  if not b or b.signText == nil then return nil, "no sign" end
+  return b.signText
+end
+
+function mods.sign.setValue(value)
+  local _, _, _, b = targetBlock(3)
+  if not b or b.signText == nil then return nil, "no sign" end
+  local text = tostring(value or "")
+  if #text > 256 then text = text:sub(1, 256) end
+  b.signText = text
+  return text
+end
+
+-- ---------- world_sensor ----------
+mods.world_sensor = {}
+
+function mods.world_sensor.isGasPresent(gas)
+  local name = tostring(gas or ""):lower()
+  return name == "oxygen" or name == "air"
+end
+
+function mods.world_sensor.getGravity()
+  return 9.8
+end
+
+function mods.world_sensor.hasBreathableAtmosphere()
+  return true
+end
+
+function mods.world_sensor.getWindLevel()
+  return 0
+end
+
+-- ---------- motion_sensor ----------
+mods.motion_sensor = {}
+
+function mods.motion_sensor.getSensitivity()
+  return state.motionSensitivity
+end
+
+function mods.motion_sensor.setSensitivity(value)
+  local old = state.motionSensitivity
+  local n = toNumber(value)
+  if not n or n <= 0 then return old end
+  state.motionSensitivity = n
+  return old
 end
 
 -- ============================================================
@@ -1656,6 +2300,63 @@ end
 -- Flat aliases for high-level robot methods (mods.forward etc.)
 for _, name in ipairs(ROBOT_HIGH) do
   if mods.robot[name] then mods[name] = mods.robot[name] end
+end
+
+-- ============================================================
+-- Component proxies: the exact original OpenComputers component APIs.
+-- Registered individually by oc-emulator.lua for Mods devices, so programs
+-- written for component.robot / component.drone / ... run unchanged.
+-- ============================================================
+local ROBOT_COMPONENT_METHODS = {
+  "durability", "move", "turn", "name", "swing", "use", "place", "placeInInventory",
+  "getLightColor", "setLightColor", "inventorySize", "select", "count", "space",
+  "compareTo", "transferTo", "tankCount", "selectTank", "tankLevel", "tankSpace",
+  "compareFluidTo", "transferFluidTo", "detect", "compareFluid", "drain", "fill",
+  "compare", "drop", "suck",
+}
+
+local DRONE_COMPONENT_METHODS = {
+  "getStatusText", "setStatusText", "move", "getOffset", "getVelocity",
+  "getMaxVelocity", "getAcceleration", "setAcceleration", "name", "swing", "use",
+  "place", "placeInInventory", "getLightColor", "setLightColor", "inventorySize", "select", "count",
+  "space", "compareTo", "transferTo", "tankCount", "selectTank", "tankLevel",
+  "tankSpace", "compareFluidTo", "transferFluidTo", "detect", "compareFluid",
+  "drain", "fill", "compare", "drop", "suck",
+}
+
+local MCU_COMPONENT_METHODS = {
+  "setSideOpen", "start", "isRunning", "isSideOpen", "lastError", "stop",
+}
+
+local function componentFrom(names)
+  local c = {}
+  for _, n in ipairs(names) do
+    if mods[n] then c[n] = mods[n] end
+  end
+  return c
+end
+
+mods.componentProxies = {
+  robot = componentFrom(ROBOT_COMPONENT_METHODS),
+  drone = componentFrom(DRONE_COMPONENT_METHODS),
+  microcontroller = componentFrom(MCU_COMPONENT_METHODS),
+  inventory_controller = mods.inventory_controller,
+  tank_controller = mods.tank_controller,
+  navigation = mods.navigation,
+  geolyzer = mods.geolyzer,
+  sign = mods.sign,
+  world_sensor = mods.world_sensor,
+  motion_sensor = mods.motion_sensor,
+}
+
+-- Component types a Mods device exposes to its guest, in addition to "mods"
+function mods.listComponents()
+  local out = { "mods" }
+  if state.deviceType == "robot" or state.deviceType == "drone" or state.deviceType == "microcontroller" then
+    out[#out + 1] = state.deviceType
+  end
+  for _, name in ipairs(UPGRADE_NAMES) do out[#out + 1] = name end
+  return out
 end
 
 -- ============================================================
@@ -1880,6 +2581,64 @@ for _, row in ipairs(EXTENSION_ROWS) do
   }
 end
 
+-- Upgrade component APIs (original component names are registered by oc-emulator.lua)
+local UPGRADE_ROWS = {
+  { "inventory_controller.getInventorySize(side)", "mods.inventory_controller.getInventorySize(side)" },
+  { "inventory_controller.getStackInSlot(side,slot)", "mods.inventory_controller.getStackInSlot(side,slot)" },
+  { "inventory_controller.getStackInInternalSlot(slot)", "mods.inventory_controller.getStackInInternalSlot(slot)" },
+  { "inventory_controller.dropIntoSlot(side,slot[,count])", "mods.inventory_controller.dropIntoSlot(side,slot[,count])" },
+  { "inventory_controller.suckFromSlot(side,slot[,count])", "mods.inventory_controller.suckFromSlot(side,slot[,count])" },
+  { "inventory_controller.equip()", "mods.inventory_controller.equip()" },
+  { "inventory_controller.unequip()", "mods.inventory_controller.unequip()" },
+  { "inventory_controller.store(side,slot,dbAddress,dbSlot)", "mods.inventory_controller.store(side,slot,dbAddress,dbSlot)" },
+  { "inventory_controller.storeInternal(slot,dbAddress,dbSlot)", "mods.inventory_controller.storeInternal(slot,dbAddress,dbSlot)" },
+  { "inventory_controller.compareToDatabase(slot,dbAddress,dbSlot)", "mods.inventory_controller.compareToDatabase(slot,dbAddress,dbSlot)" },
+  { "inventory_controller.compareStacks(side,slotA,slotB)", "mods.inventory_controller.compareStacks(side,slotA,slotB)" },
+  { "inventory_controller.getSlotMaxStackSize(side,slot)", "mods.inventory_controller.getSlotMaxStackSize(side,slot)" },
+  { "inventory_controller.getSlotStackSize(side,slot)", "mods.inventory_controller.getSlotStackSize(side,slot)" },
+  { "inventory_controller.getInventoryName(side)", "mods.inventory_controller.getInventoryName(side)" },
+  { "inventory_controller.getComparatorInput(side)", "mods.inventory_controller.getComparatorInput(side)" },
+  { "tank_controller.getTankCapacity(side)", "mods.tank_controller.getTankCapacity(side)" },
+  { "tank_controller.getTankLevel(side)", "mods.tank_controller.getTankLevel(side)" },
+  { "tank_controller.getFluidInTank(side)", "mods.tank_controller.getFluidInTank(side)" },
+  { "tank_controller.getFluidInInternalTank(slot)", "mods.tank_controller.getFluidInInternalTank(slot)" },
+  { "tank_controller.getTankCapacityInSlot(slot)", "mods.tank_controller.getTankCapacityInSlot(slot)" },
+  { "tank_controller.getTankLevelInSlot(slot)", "mods.tank_controller.getTankLevelInSlot(slot)" },
+  { "tank_controller.getFluidInTankInSlot(slot)", "mods.tank_controller.getFluidInTankInSlot(slot)" },
+  { "tank_controller.drain([amount])", "mods.tank_controller.drain([amount])" },
+  { "tank_controller.fill([amount])", "mods.tank_controller.fill([amount])" },
+  { "navigation.getPosition()", "mods.navigation.getPosition()" },
+  { "navigation.getFacing()", "mods.navigation.getFacing()" },
+  { "navigation.getRange()", "mods.navigation.getRange()" },
+  { "navigation.findWaypoints(range)", "mods.navigation.findWaypoints(range)" },
+  { "geolyzer.scan(x,z[,y,w,d,h][,options])", "mods.geolyzer.scan(x,z[,y,w,d,h][,options])" },
+  { "geolyzer.analyze(side[,options])", "mods.geolyzer.analyze(side[,options])" },
+  { "geolyzer.store(side,dbAddress,dbSlot)", "mods.geolyzer.store(side,dbAddress,dbSlot)" },
+  { "geolyzer.detect(side)", "mods.geolyzer.detect(side)" },
+  { "geolyzer.canSeeSky()", "mods.geolyzer.canSeeSky()" },
+  { "geolyzer.isSunVisible()", "mods.geolyzer.isSunVisible()" },
+  { "sign.getValue()", "mods.sign.getValue()" },
+  { "sign.setValue(value)", "mods.sign.setValue(value)" },
+  { "world_sensor.isGasPresent(gas)", "mods.world_sensor.isGasPresent(gas)" },
+  { "world_sensor.getGravity()", "mods.world_sensor.getGravity()" },
+  { "world_sensor.hasBreathableAtmosphere()", "mods.world_sensor.hasBreathableAtmosphere()" },
+  { "world_sensor.getWindLevel()", "mods.world_sensor.getWindLevel()" },
+  { "motion_sensor.getSensitivity()", "mods.motion_sensor.getSensitivity()" },
+  { "motion_sensor.setSensitivity(value)", "mods.motion_sensor.setSensitivity(value)" },
+}
+
+for _, row in ipairs(UPGRADE_ROWS) do
+  API_ROWS[#API_ROWS + 1] = {
+    kind = "upgrade",
+    source = row[1],
+    sourceName = row[1],
+    signature = "",
+    target = row[2],
+    flat = nil,
+    note = "Mods 设备启动时注册为独立组件",
+  }
+end
+
 local function rowFilter(kind)
   if kind == nil then return API_ROWS end
   kind = tostring(kind):lower()
@@ -1913,6 +2672,8 @@ function mods.help(kind)
     "Mods v" .. VERSION .. " - Robot / Drone / Microcontroller 统一组件",
     "用法: local mods = require(\"mods\")    -- 也可以直接用 component.mods",
     "提示: mods.robot / mods.drone / mods.mcu 是命名空间, robot_* / drone_* / mcu_* 是扁平别名。",
+    "原版兼容: Mods 设备同时注册 component.robot / component.drone / component.microcontroller、",
+    "          升级组件 (inventory_controller 等), 并提供 require(\"robot\")。",
     "",
   }
   local current = nil
@@ -1921,6 +2682,7 @@ function mods.help(kind)
     drone = "无人机组件 (component drone)",
     microcontroller = "单片机组件 (component microcontroller)",
     robot_api = "机器人高层 API (require(\"robot\") 风格)",
+    upgrade = "升级组件 (component.inventory_controller 等)",
     extension = "Mods 扩展 API",
   }
   for _, row in ipairs(rows) do
@@ -1942,7 +2704,11 @@ function mods.listAPIs()
   for k, v in pairs(mods) do
     if type(v) == "function" and k:sub(1, 1) ~= "_" then names[#names + 1] = "mods." .. k end
   end
-  for _, ns in ipairs({ "robot", "drone", "mcu", "microcontroller", "world" }) do
+  for _, ns in ipairs({
+    "robot", "drone", "mcu", "microcontroller", "world",
+    "inventory_controller", "tank_controller", "navigation", "geolyzer",
+    "sign", "world_sensor", "motion_sensor",
+  }) do
     local t = mods[ns]
     if type(t) == "table" then
       for k, v in pairs(t) do

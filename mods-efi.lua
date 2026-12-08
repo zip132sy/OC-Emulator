@@ -10,7 +10,7 @@ local function pack(ok, ...)
   for i = 1, n do r[i] = select(i, ...) end
   return r
 end
-log("info", "Mods EFI 1.0.0")
+log("info", "Mods EFI 1.1.0")
 local a = component.list("mods")()
 if not a then log("error", "no mods component"); error("no mods component") end
 local m = component.proxy(a)
@@ -27,15 +27,29 @@ if modem then
 else
   log("warn", "no wireless modem")
 end
-local function st() local s = m.getState(); s.deviceType = dt; return s end
-local function invoke(method, args)
-  local f = m[method]
+local function st()
+  local s = m.getState()
+  s.deviceType = dt
+  if m.listComponents then s.components = m.listComponents() end
+  return s
+end
+local function call(proxy, method, args)
+  local f = proxy[method]
   if type(f) ~= "function" then return pack(false, "no method " .. tostring(method)) end
   args = args or {}
   local n = tonumber(args.n) or #args
   local ok, x, y, z, w = pcall(f, table.unpack(args, 1, n))
   if not ok then return pack(false, tostring(x)) end
   return pack(true, x, y, z, w)
+end
+local function invoke(method, args)
+  return call(m, method, args)
+end
+-- Invoke a method on any component of this device (original component name)
+local function invokeOn(ctype, method, args)
+  local addr = component.list(ctype)()
+  if not addr then return pack(false, "no component " .. tostring(ctype)) end
+  return call(component.proxy(addr), method, args)
 end
 local function handle(c)
   if type(c) ~= "table" then return pack(false, "table expected") end
@@ -44,7 +58,17 @@ local function handle(c)
     return { ok = true, mod = { name = name, type = dt, address = modem and modem.address } }
   end
   if op == "state" then return { ok = true, state = st() } end
-  if op == "invoke" then return invoke(c.method, c.args) end
+  if op == "invoke" then
+    if c.component then return invokeOn(c.component, c.method, c.args) end
+    return invoke(c.method, c.args)
+  end
+  if op == "components" then
+    return { ok = true, components = (m.listComponents and m.listComponents()) or {} }
+  end
+  if op == "api" then
+    return { ok = true, apis = (m.listAPIs and m.listAPIs()) or {} }
+  end
+  if c.component then return invokeOn(c.component, c.method, c.args) end
   if op == "move" then
     if c.dx or c.dy or c.dz then return pack(m.move(c.dx or 0, c.dy or 0, c.dz or 0)) end
     return pack(m.move(c.direction or c.side or 3))
