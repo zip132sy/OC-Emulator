@@ -1432,6 +1432,31 @@ async function handleApi(req, res, body) {
           modsManager.sendModCommand(modName, command);
           return json(res, { ok: true });
         }
+        if (action === 'invoke' && method === 'POST') {
+          try {
+            const payload = JSON.parse(body || '{}');
+            if (typeof payload.method !== 'string' || !payload.method) {
+              return json(res, { error: 'method required' }, 400);
+            }
+            const command = {
+              op: 'invoke',
+              method: payload.method,
+              args: Array.isArray(payload.args) ? payload.args : [],
+            };
+            if (payload.component) command.component = String(payload.component);
+            modsManager.sendModCommand(modName, command);
+            return json(res, { ok: true });
+          } catch (e) {
+            return json(res, { error: e.message }, 400);
+          }
+        }
+        if (action === 'components' && method === 'GET') {
+          try {
+            return json(res, modsManager.listComponents(modName));
+          } catch (e) {
+            return json(res, { error: e.message }, 404);
+          }
+        }
 
         if (action === 'efi') {
           try {

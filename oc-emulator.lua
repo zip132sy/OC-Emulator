@@ -2613,6 +2613,10 @@ fsAddr = genAddr()
 config.virtualFsFiles = {}
 if config.modsEnabled then
   config.virtualFsFiles["/lib/mods.lua"] = "return mods\n"
+  -- Original OpenComputers robot library, backed by the mods component
+  if config.modsDevice then
+    config.virtualFsFiles["/lib/robot.lua"] = "return require(\"mods\").robot\n"
+  end
 end
 
 local filesystem = { _label = vdisk.label, _address = fsAddr }
@@ -3854,11 +3858,37 @@ componentRegistry[tmpAddr] = { type = "filesystem", proxy = tmpfs }
 
 -- Mods: robot / drone / microcontroller merged into one component
 modsAddr = nil
+modsCompatAddr = nil
+modsUpgradeAddrs = {}
 if config.modsEnabled then
   modsAddr = genAddr()
   mods.address = modsAddr
   componentRegistry[modsAddr] = { type = "mods", proxy = mods }
   _stderr:write("[emulator] Mods: robot / drone / microcontroller merged component\n")
+
+  -- Standalone Mods devices also expose the original OpenComputers component
+  -- names (component.robot / component.drone / component.microcontroller) and
+  -- the hardware upgrade components, so original programs run unchanged.
+  if config.modsDevice and mods.componentProxies then
+    local compatType = config.modsType
+    if compatType ~= "robot" and compatType ~= "drone" and compatType ~= "microcontroller" then
+      compatType = "robot"
+    end
+    local compatProxy = mods.componentProxies[compatType]
+    if compatProxy then
+      modsCompatAddr = genAddr()
+      componentRegistry[modsCompatAddr] = { type = compatType, proxy = compatProxy }
+      _stderr:write("[emulator] Mods: original component " .. compatType .. "\n")
+    end
+    for _, name in ipairs(mods.getUpgrades()) do
+      local upgradeProxy = mods.componentProxies[name]
+      if upgradeProxy then
+        local addr = genAddr()
+        modsUpgradeAddrs[name] = addr
+        componentRegistry[addr] = { type = name, proxy = upgradeProxy }
+      end
+    end
+  end
 end
 
 -- Expansion cards: registered according to config
@@ -4008,6 +4038,10 @@ if componentRegistry[internetAddr] then component._primaries.internet = internet
 if componentRegistry[dataAddr] then component._primaries.data = dataAddr end
 if modemAddr then component._primaries.modem = modemAddr end
 if modsAddr then component._primaries.mods = modsAddr end
+if modsCompatAddr then
+  component._primaries[componentRegistry[modsCompatAddr].type] = modsCompatAddr
+end
+for name, addr in pairs(modsUpgradeAddrs) do component._primaries[name] = addr end
 function component.list(filter, exact)
   dlog("component.list called with filter:", tostring(filter))
   local list = {}
@@ -5106,7 +5140,11 @@ _G.package.loaded.bit32 = bit32
 _G.package.loaded.event = event
 _G.package.loaded.data = data
 _G.package.loaded.internet = internet
-if modsAddr then _G.package.loaded.mods = mods end
+if modsAddr then
+  _G.package.loaded.mods = mods
+  -- Original OpenComputers robot library (high-level wrappers)
+  if config.modsDevice then _G.package.loaded.robot = mods.robot end
+end
 _G.package.loaded.filesystem = {
   proxy = function(addr) return component.proxy(addr) end,
   mount = function() end,
