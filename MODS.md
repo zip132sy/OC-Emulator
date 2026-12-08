@@ -630,10 +630,12 @@ Mods/
 
 内置 EFI 的启动流程：
 
-1. 加载 `mods` 组件并读取设备类型（机器人 / 无人机）。
+1. 按原版组件名探测设备：`component.drone` / `component.robot` / `component.microcontroller`，都没有时回退到 `mods`。
 2. 打开无线网卡的 7777 端口。
-3. 每隔 0.2 秒向控制面板上报一次完整状态。
+3. 在模拟器中每隔 0.2 秒向控制面板上报一次完整状态；真实 OC 中没有 `modsEmit`，不会访问屏幕。
 4. 持续处理电脑发来的无线命令，以及控制面板发来的本地命令。
+
+内置 EFI 只用原版组件 API 操作设备，并且完全无头（不依赖 GPU / 屏幕），因此也可以直接烧录到真实 OpenComputers 的 EEPROM 中启动机器人 / 无人机 / 单片机。原版内置 Lua BIOS 会因为无人机没有屏幕而无法启动，这份 EFI 不受影响。
 
 ### 9.1 配置弹窗（EFI / 硬件）
 
@@ -643,7 +645,7 @@ Mods/
   - 上限为 EEPROM 的 4096 字节，编辑时会实时显示字节数。
   - 「恢复内置 EFI」可把编辑器内容还原为 `mods-efi.lua` 模板，再保存即可恢复出厂固件。
   - 保存会立即写入 `Mods/<名称>/efi.lua`；关机时模拟器不会再写回旧的内存内容，因此不会覆盖刚保存的版本。
-  - 自定义 EFI 中可直接使用：`component`、`computer`、`mods`（统一组件代理）、`modsEmit(payload)`（向控制面板发送 `mod_state` / `mod_log`）、`modWallTime()`（服务端墙钟秒数）以及 `computer.pullSignal(timeout)`。
+  - 自定义 EFI 中可直接使用：`component`（含原版 `robot` / `drone` / `microcontroller` 与升级组件）、`computer`、`mods`（统一组件代理，仅模拟器）、`modsEmit(payload)`（向控制面板发送 `mod_state` / `mod_log`）、`modWallTime()`（服务端墙钟秒数）以及 `computer.pullSignal(timeout)`。
   - 最小示例：
 
     ```lua
