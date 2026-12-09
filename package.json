@@ -5,7 +5,8 @@
   "main": "server.js",
   "license": "AGPL-3.0-or-later",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "start:hosted": "node server.js --hosted"
   },
   "dependencies": {
     "ws": "^8.0.0"

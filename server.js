@@ -17,7 +17,7 @@ const { WebSocketServer } = require('ws');
   const LOCAL_MODULES = [
     'vmManager', 'modsManager', 'diskIO', 'luaCheck', 'modemHub', 'internetProxy',
     'deviceBus', 'floppyTemplates', 'sysInfo', 'updateSource', 'openosVersions',
-    'diskCatalog', 'modTransfer',
+    'diskCatalog', 'modTransfer', 'hostedSessions',
   ];
   const missingOf = (list) => list.filter((name) => {
     try { require.resolve('./lib/' + name); return false; } catch { return true; }
@@ -59,6 +59,7 @@ const updateSource = require('./lib/updateSource');
 const openosVersions = require('./lib/openosVersions');
 const diskCatalog = require('./lib/diskCatalog');
 const modTransfer = require('./lib/modTransfer');
+const { HostedSessionManager } = require('./lib/hostedSessions');
 
 // Some networks have no working IPv6; prefer IPv4 so guest HTTP requests do not fail
 try { require('dns').setDefaultResultOrder('ipv4first'); } catch (_) { /* API missing in older Node */ }
@@ -124,12 +125,18 @@ function formatVersion(version, channel) {
   return patch === '0' ? `v${major}.${minor}(R)` : `v${major}.${minor}.${patch}(R)`;
 }
 
-// Ensure directories exist
-for (const d of [VMS_DIR, MODS_DIR, DISKS_DIR, CACHE_DIR]) {
-  if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
-}
-
 // ---------- Settings ----------
+const HOSTED_DEFAULTS = {
+  enabled: false,
+  defaultDisk: 'openos.ocd',
+  defaultFloppy: null,
+  tempRoot: null,
+  idleTtlMinutes: 120,
+  maxSessions: 8,
+  maxDiskMB: 16,
+  vm: { screenTier: 3, memory: [2048, 0], expansion: [] },
+};
+
 function loadSettings() {
   const settingsPath = path.join(PROJECT_DIR, 'settings.json');
   // sysInfoPolling: report host battery / this tool's memory usage to the guest OS.
@@ -145,6 +152,7 @@ function loadSettings() {
     updateSource: 'auto', // auto | gitee | github (which remote the updater uses)
     updateChannel: 'release', // release | beta (which branch the updater follows)
     skipIntegrityCheck: false, // skip the dependency integrity check at startup (toggleable in the UI)
+    hosted: HOSTED_DEFAULTS,  // server/hosted mode (see --hosted below)
   };
   if (fs.existsSync(settingsPath)) {
     try {
@@ -153,6 +161,11 @@ function loadSettings() {
       console.error('[settings] cannot load settings.json:', e.message);
     }
   }
+  settings.hosted = {
+    ...HOSTED_DEFAULTS,
+    ...(settings.hosted || {}),
+    vm: { ...HOSTED_DEFAULTS.vm, ...((settings.hosted && settings.hosted.vm) || {}) },
+  };
   // settings.json may hold a path from another OS (e.g. C:\...\lua.exe on Linux/macOS);
   // ignore it and fall back to "lua" auto-detection instead of breaking on startup.
   if (settings.luaExe && !isPlausibleLuaPath(settings.luaExe)) {
@@ -189,6 +202,8 @@ function shutDownForGuardian(code) {
         try { modsManager.stop(mod.name); } catch (e) { /* ignore a single Mod stop failure */ }
       }
     }
+    // Hosted mode: remove every session directory; nothing may survive a restart.
+    if (hostedManager) hostedManager.destroyAll().catch(() => { /* ignore */ });
   } catch (e) { /* ignore */ }
   // Give the VMs a moment to exit gracefully before quitting
   setTimeout(() => process.exit(code), 1200);
@@ -827,6 +842,26 @@ function setConsoleVisibleWindows(visible) {
 }
 
 let settings = loadSettings();
+// Hosted (server) mode: no long-lived VM files, cookie-scoped temp sessions.
+// Enabled by --hosted, OC_HOSTED=1 or settings.hosted.enabled.
+const HOSTED = process.argv.includes('--hosted')
+  || process.env.OC_HOSTED === '1'
+  || (settings.hosted && settings.hosted.enabled === true);
+let hostedManager = null;
+
+// Optional --port / OC_PORT override (useful when hosting next to a local instance).
+const PORT_OVERRIDE = (() => {
+  const i = process.argv.indexOf('--port');
+  const raw = i >= 0 ? process.argv[i + 1] : process.env.OC_PORT;
+  const n = parseInt(raw, 10);
+  return n > 0 && n < 65536 ? n : 0;
+})();
+
+// Ensure directories exist. Hosted mode never touches vms/ or Mods/.
+for (const d of (HOSTED ? [DISKS_DIR, CACHE_DIR] : [VMS_DIR, MODS_DIR, DISKS_DIR, CACHE_DIR])) {
+  if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+}
+
 // Apply the sysinfo polling switch
 sysInfo.setEnabled(settings.sysInfoPolling === true);
 
@@ -837,6 +872,12 @@ process.on('uncaughtException', (e) => {
 });
 process.on('unhandledRejection', (e) => {
   console.error('[server] unhandledRejection (ignored):', e && e.stack ? e.stack : e);
+});
+// Last-resort hosted cleanup: the temp session dirs must never outlive the server.
+process.on('exit', () => {
+  if (hostedManager) {
+    try { hostedManager.forceCleanupSync(); } catch (e) { /* ignore */ }
+  }
 });
 
 function saveSettings(newSettings) {
@@ -879,6 +920,7 @@ const vmManager = new VMManager({
   deviceBus,
   logger,
   logLevel: settings.logLevel,
+  skipProjectInfo: HOSTED,
 });
 
 // Mods device manager: shares modemHub / diskIO with VMs but uses its own Mods/ dir
@@ -1052,6 +1094,22 @@ function serveStatic(req, res) {
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
     res.writeHead(404);
     res.end('Not Found');
+    return;
+  }
+  // Hosted mode: tell the UI to run the cookie-scoped single-VM flow.
+  if (HOSTED && (req.pathname === '/' || req.pathname === '/index.html')) {
+    // Create the session here so the WebSocket that follows page load already
+    // carries a valid cookie.
+    if (hostedManager) {
+      try { hostedManager.getOrCreate(req, res); } catch (e) { /* limit reached */ }
+    }
+    let html = fs.readFileSync(filePath, 'utf8');
+    html = html.replace('<head>', '<head>\n  <script>window.OC_HOSTED=true;</script>');
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(html);
     return;
   }
   const ext = path.extname(filePath);
@@ -2758,6 +2816,203 @@ async function handleApi(req, res, body) {
   }
 }
 
+// ---------- Hosted mode API ----------
+function hostedSession(req, res) {
+  if (!hostedManager) {
+    const e = new Error('Hosted mode is not ready');
+    e.status = 503;
+    throw e;
+  }
+  return hostedManager.getOrCreate(req, res);
+}
+
+// Reject cross-site writes; same-origin requests may omit Origin entirely.
+function sameOrigin(req) {
+  const origin = req.headers && req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function handleHostedApi(req, res, body) {
+  const parts = req.pathname.split('/').filter(Boolean);
+  const method = req.method;
+
+  try {
+    if (parts[1] === 'version') {
+      const channel = await versionChannel();
+      return json(res, {
+        version: APP_VERSION,
+        channel,
+        display: formatVersion(APP_VERSION, channel),
+        name: 'OC Emulator',
+        mode: 'hosted',
+      });
+    }
+
+    if (method !== 'GET' && method !== 'HEAD' && !sameOrigin(req)) {
+      return json(res, { error: 'Cross-origin request rejected' }, 403);
+    }
+
+    // /api/hosted/*
+    if (parts[1] === 'hosted') {
+      const action = parts[2];
+      if (action === 'upload') {
+        return json(res, { error: 'Upload must use the streaming endpoint' }, 400);
+      }
+      if (action === 'state' && method === 'GET') {
+        const session = hostedSession(req, res);
+        return json(res, hostedManager.stateFor(session));
+      }
+      if (action === 'start' && method === 'POST') {
+        const session = hostedSession(req, res);
+        let payload = {};
+        try { payload = JSON.parse(body || '{}'); } catch (e) { /* empty body */ }
+        const passwords = payload.passwords && typeof payload.passwords === 'object'
+          ? payload.passwords : {};
+        return json(res, hostedManager.start(session, passwords));
+      }
+      if (action === 'stop' && method === 'POST') {
+        const session = hostedSession(req, res);
+        hostedManager.stop(session);
+        return json(res, { ok: true });
+      }
+      if (action === 'end' && method === 'POST') {
+        const session = hostedSession(req, res);
+        await hostedManager.endSession(session);
+        hostedManager.clearCookie(res);
+        return json(res, { ok: true });
+      }
+      if (action === 'import' && method === 'POST') {
+        const session = hostedSession(req, res);
+        const imported = hostedManager.importExport(session, JSON.parse(body || '{}'));
+        return json(res, { ok: true, imported });
+      }
+      if (action === 'export' && method === 'GET') {
+        const session = hostedSession(req, res);
+        if (!hostedManager.vmInfo(session).canDownload) {
+          return json(res, { error: 'Stop the VM before exporting' }, 409);
+        }
+        return json(res, hostedManager.exportData(session));
+      }
+      if (action === 'download' && method === 'GET') {
+        const session = hostedSession(req, res);
+        const found = hostedManager.downloadPath(session, req.query.slot);
+        if (!found) return json(res, { error: 'Disk not available' }, 409);
+        const stat = fs.statSync(found.path);
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': stat.size,
+          'Content-Disposition': `attachment; filename="${found.filename}"`,
+          'Cache-Control': 'no-store',
+        });
+        fs.createReadStream(found.path).pipe(res);
+        return;
+      }
+      return json(res, { error: 'Not found' }, 404);
+    }
+
+    // Minimal read-only compatibility routes used by the existing console UI.
+    if (parts[1] === 'vms' && parts.length === 2 && method === 'GET') {
+      const session = hostedSession(req, res);
+      return json(res, session.manager.list());
+    }
+    if (parts[1] === 'vms' && parts[2] === 'vm' && parts[3] === 'state' && method === 'GET') {
+      const session = hostedSession(req, res);
+      return json(res, { state: hostedManager.vmInfo(session).state });
+    }
+    if (parts[1] === 'vms' && parts[2] === 'vm' && parts[3] === 'stop' && method === 'POST') {
+      const session = hostedSession(req, res);
+      hostedManager.stop(session);
+      return json(res, { ok: true });
+    }
+    if (parts[1] === 'vms' && parts[2] === 'vm' && parts[3] === 'start' && method === 'POST') {
+      const session = hostedSession(req, res);
+      return json(res, hostedManager.start(session, {}));
+    }
+    if (parts[1] === 'disks' && parts[2] === 'templates' && method === 'GET') {
+      const session = hostedSession(req, res);
+      return json(res, hostedManager.stateFor(session).defaults.disks.map((d) => ({
+        name: d.label,
+        path: d.name,
+        size: d.size,
+        eeprom: null,
+      })));
+    }
+    if (parts[1] === 'floppy' && parts[2] === 'templates' && method === 'GET') {
+      const list = [];
+      for (const [key, tpl] of Object.entries(floppyTemplates)) {
+        list.push({
+          key,
+          label: tpl.label,
+          locked: tpl.locked === true,
+          disabled: tpl.disabled === true,
+          disabledReason: tpl.disabledReason || null,
+          fileCount: Object.keys(tpl.files).length,
+        });
+      }
+      return json(res, list);
+    }
+
+    return json(res, { error: 'Disabled in hosted mode' }, 403);
+  } catch (e) {
+    return json(res, { error: e.message }, e.status || 500);
+  }
+}
+
+async function handleHostedUpload(req, res) {
+  let tempPath = null;
+  try {
+    const session = hostedSession(req, res);
+    const slot = String(req.query.slot || '');
+    tempPath = hostedManager.beginUpload(session, slot);
+
+    const max = hostedManager.maxUploadBytes;
+    const declared = Number(req.headers['content-length'] || 0);
+    if (declared && declared > max) {
+      fs.rmSync(tempPath, { force: true });
+      return json(res, { error: 'File too large' }, 413);
+    }
+
+    let size = 0;
+    await new Promise((resolve, reject) => {
+      const out = fs.createWriteStream(tempPath);
+      let tooLarge = false;
+      req.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > max && !tooLarge) {
+          tooLarge = true;
+          const err = new Error('File too large');
+          err.status = 413;
+          req.unpipe(out);
+          req.resume(); // drain the rest so the 413 response can still be delivered
+          out.destroy();
+          reject(err);
+        }
+      });
+      req.on('error', reject);
+      out.on('error', reject);
+      out.on('finish', resolve);
+      req.pipe(out);
+    });
+
+    const name = decodeURIComponent(String(req.query.name || ''));
+    const info = hostedManager.finishUpload(session, slot, tempPath, name);
+    tempPath = null;
+    return json(res, {
+      ok: true,
+      slot,
+      info: { label: info.label, size: info.size, locked: info.locked === true },
+    });
+  } catch (e) {
+    if (tempPath) { try { fs.rmSync(tempPath, { force: true }); } catch (_) { /* ignore */ } }
+    if (!res.headersSent) return json(res, { error: e.message }, e.status || 500);
+  }
+}
+
 function json(res, data, status = 200) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -2782,6 +3037,13 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Hosted uploads are streamed straight to a temp file: buffering a whole
+  // disk image in a string would cost too much memory.
+  if (HOSTED && req.method === 'POST' && req.pathname === '/api/hosted/upload') {
+    await handleHostedUpload(req, res);
+    return;
+  }
+
   // Read the request body
   let body = '';
   if (req.method === 'POST' || req.method === 'PUT') {
@@ -2789,7 +3051,8 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.pathname.startsWith('/api/')) {
-    await handleApi(req, res, body);
+    if (HOSTED) await handleHostedApi(req, res, body);
+    else await handleApi(req, res, body);
   } else {
     serveStatic(req, res);
   }
@@ -2800,28 +3063,40 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 
 wss.on('connection', (ws, req) => {
   logger.log('[ws] client connected');
+  // Hosted mode: the cookie decides which session (and VM) this socket belongs to.
+  let hostedSession = null;
+  if (HOSTED) {
+    hostedSession = hostedManager ? hostedManager.resolveForWebSocket(req) : null;
+    if (!hostedSession) {
+      try { ws.close(4401, 'Session required'); } catch (e) { /* ignore */ }
+      return;
+    }
+  }
+  const activeManager = () => (HOSTED ? hostedSession.manager : vmManager);
   let subscribedVm = null;
   let subscribedMod = null;
 
   ws.on('message', (data) => {
     try {
       const msg = JSON.parse(data.toString());
+      if (hostedSession) hostedManager.touch(hostedSession);
       switch (msg.type) {
         case 'c2s.subscribe':
-          if (subscribedVm) vmManager.unsubscribe(subscribedVm, ws);
+          if (subscribedVm) activeManager().unsubscribe(subscribedVm, ws);
           if (subscribedMod) { modsManager.unsubscribe(subscribedMod, ws); subscribedMod = null; }
-          subscribedVm = msg.vm;
-          vmManager.subscribe(subscribedVm, ws);
+          subscribedVm = HOSTED ? 'vm' : msg.vm;
+          activeManager().subscribe(subscribedVm, ws);
           break;
 
         case 'c2s.unsubscribe':
           if (subscribedVm) {
-            vmManager.unsubscribe(subscribedVm, ws);
+            activeManager().unsubscribe(subscribedVm, ws);
             subscribedVm = null;
           }
           break;
 
         case 'c2s.mod.subscribe':
+          if (HOSTED) break;
           if (subscribedVm) { vmManager.unsubscribe(subscribedVm, ws); subscribedVm = null; }
           if (subscribedMod) modsManager.unsubscribe(subscribedMod, ws);
           subscribedMod = msg.mod;
@@ -2829,6 +3104,7 @@ wss.on('connection', (ws, req) => {
           break;
 
         case 'c2s.mod.unsubscribe':
+          if (HOSTED) break;
           if (subscribedMod) {
             modsManager.unsubscribe(subscribedMod, ws);
             subscribedMod = null;
@@ -2836,12 +3112,12 @@ wss.on('connection', (ws, req) => {
           break;
 
         case 'c2s.mod.command':
-          if (subscribedMod) modsManager.sendModCommand(subscribedMod, msg.command);
+          if (!HOSTED && subscribedMod) modsManager.sendModCommand(subscribedMod, msg.command);
           break;
 
         case 'c2s.input':
           if (subscribedVm) {
-            vmManager.sendInput(subscribedVm, {
+            activeManager().sendInput(subscribedVm, {
               event: msg.event,
               char: msg.char,
               code: msg.code,
@@ -2858,7 +3134,7 @@ wss.on('connection', (ws, req) => {
 
         case 'c2s.command':
           if (subscribedVm) {
-            vmManager.sendCommand(subscribedVm, msg.cmd);
+            activeManager().sendCommand(subscribedVm, msg.cmd);
           }
           break;
 
@@ -2871,7 +3147,7 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
-    if (subscribedVm) vmManager.unsubscribe(subscribedVm, ws);
+    if (subscribedVm) activeManager().unsubscribe(subscribedVm, ws);
     if (subscribedMod) modsManager.unsubscribe(subscribedMod, ws);
     logger.log('[ws] client disconnected');
   });
@@ -2946,7 +3222,7 @@ async function main() {
   logger.log('===============================================');
 
   const HOST = settings.host || '127.0.0.1';
-  const CONFIG_PORT = settings.port || 8080;
+  const CONFIG_PORT = PORT_OVERRIDE || settings.port || 8080;
 
   // ---- Single-instance guard ----
   // Never auto-bump the port when it is taken, because:
@@ -2985,6 +3261,21 @@ async function main() {
     logger.error(`  ✗ Lua check failed: ${(luaResult.errors || []).join(', ')}`);
     logger.error(`  Path: ${settings.luaExe}`);
     logger.error('  VMs will not be able to start. Please fix Lua installation.');
+  }
+
+  if (HOSTED) {
+    hostedManager = new HostedSessionManager({
+      projectDir: PROJECT_DIR,
+      luaExe: settings.luaExe,
+      emuScript: EMU_SCRIPT,
+      diskIO,
+      internetProxy,
+      logger,
+      config: settings.hosted,
+      disksDir: DISKS_DIR,
+    });
+    hostedManager.sweepOnBoot();
+    logger.log(`  Hosted mode: default disk ${settings.hosted.defaultDisk}, temp ${hostedManager.tempRoot}`);
   }
 
   logger.log('\n[2/2] Starting web server...');
