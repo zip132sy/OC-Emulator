@@ -1,0 +1,102 @@
+-- MiniOS 1.0 - EEPROM-only text shell (no GUI, <=4KB)
+local C=component
+local function fd(t)local a=C.list(t)()return a and C.proxy(a)end
+local g=fd("gpu")
+if not g then return end
+local fs,u=filesystem,unicode
+local w,h=g.getResolution()
+local X,Y=1,1
+local H="ls cd pwd cat echo mkdir rm mv cp df label type clear lua run reboot shutdown help"
+local function sc()g.copy(1,2,w,h-1,0,-1)g.fill(1,h,w,1," ")end
+local function nl()X=1 Y=Y+1 if Y>h then sc()Y=h end end
+local function wr(s)
+  s=tostring(s)
+  for i=1,u.len(s)do
+    local c=u.sub(s,i,i)
+    if c=="\n"then nl()
+    else if X>w then nl()end g.set(X,Y,c)X=X+1 end
+  end
+end
+local function cl()g.fill(1,1,w,h," ")X=1 Y=1 end
+local function rd(p)
+  local f=fs.open(p,"r")if not f then return end
+  local t={}
+  while true do local c=fs.read(f,4096)if not c or c==""then break end t[#t+1]=c end
+  fs.close(f)return table.concat(t)
+end
+local function wf(p,d)local f=fs.open(p,"w")if not f then return false end fs.write(f,d)fs.close(f)return true end
+local function ok(r)if not r then wr("failed\n")end end
+local pwd="/"
+local function ab(p)
+  p=p or""local t={}
+  if p:sub(1,1)~="/"then for s in pwd:gmatch("[^/]+")do t[#t+1]=s end end
+  for s in p:gmatch("[^/]+")do if s==".."then t[#t]=nil elseif s~="."then t[#t+1]=s end end
+  return "/"..table.concat(t,"/")
+end
+local function rl()
+  local s=""
+  while true do
+    local _,_,ch,code=event.pull("key_down")
+    if code==28 then wr("\n")return s end
+    if code==14 then
+      if #s>0 and X>1 then s=s:sub(1,-2)X=X-1 g.set(X,Y," ")end
+    elseif ch and ch>=32 and ch<127 then
+      local c=u.char(ch)s=s..c wr(c)
+    end
+  end
+end
+local function sz(n)
+  if n<1024 then return n.."B"end
+  if n<1048576 then return string.format("%.1fK",n/1024)end
+  return string.format("%.1fM",n/1048576)
+end
+local function ls(p)
+  local o,it=pcall(fs.list,p)
+  if not o or not it then wr("not found\n")return end
+  local n={}for k in it do n[#n+1]=k end table.sort(n)
+  local b=p:gsub("/+$","")
+  for _,k in ipairs(n)do wr(k..(fs.isDirectory(b.."/"..k)and"/"or"").."\n")end
+end
+local function rp()
+  while true do
+    wr("lua> ")local s=rl()
+    if s=="exit"or s=="quit"then break end
+    local f,e=load("return "..s)
+    if not f then f,e=load(s)end
+    if f then local o,r=pcall(f)if o then wr(r)else wr("error: "..tostring(r))end else wr("error: "..tostring(e))end
+    wr("\n")
+  end
+end
+cl()
+wr("MiniOS 1.0 ["..fs.getLabel().."]\n"..H.."\n\n")
+if fs.exists("/boot.lua")then pcall(dofile,"/boot.lua")end
+while true do
+  wr(pwd.."# ")
+  local c,a=rl():match("^(%S*)%s*(.*)$")
+  if c=="help"then wr(H.."\n")
+  elseif c=="clear"then cl()
+  elseif c=="pwd"then wr(pwd.."\n")
+  elseif c=="cd"then local p=ab(a)if fs.isDirectory(p)then pwd=p else wr("not a directory\n")end
+  elseif c=="ls"then ls(ab(a))
+  elseif c=="cat"or c=="type"then
+    local d=rd(ab(a))
+    if d then wr(d)if d:sub(-1)~="\n"then wr("\n")end else wr("no such file\n")end
+  elseif c=="echo"then
+    local t,f=a:match("^(.-)%s*>%s*(%S+)$")
+    if t then local p=ab(f)if wf(p,t.."\n")then wr("wrote "..p.."\n")else wr("cannot write\n")end else wr(a.."\n")end
+  elseif c=="mkdir"then ok(fs.makeDirectory(ab(a)))
+  elseif c=="rm"then ok(fs.remove(ab(a)))
+  elseif c=="mv"then local s,d=a:match("^(%S+)%s+(%S+)$")if s then ok(fs.rename(ab(s),ab(d)))else wr("usage: mv a b\n")end
+  elseif c=="cp"then
+    local s,d=a:match("^(%S+)%s+(%S+)$")
+    local t=s and rd(ab(s))
+    if t then if wf(ab(d),t)then wr("copied\n")else wr("cannot write\n")end else wr("usage: cp a b\n")end
+  elseif c=="df"then wr(sz(fs.spaceUsed()).." / "..sz(fs.spaceTotal()).."\n")
+  elseif c=="label"then if a~=""then fs.setLabel(a)end wr(tostring(fs.getLabel()).."\n")
+  elseif c=="lua"then rp()
+  elseif c=="run"then pcall(dofile,ab(a))
+  elseif c=="reboot"then computer.shutdown("reboot")
+  elseif c=="shutdown"or c=="exit"then computer.shutdown()
+  elseif c==""then
+  else wr("unknown: "..c.."\n")end
+end
