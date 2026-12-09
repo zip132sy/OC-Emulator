@@ -2640,17 +2640,6 @@ const App = (() => {
 
   // ---------- Startup ----------
   function init() {
-    // Hosted mode: one server-managed session VM, no local library/settings.
-    if (window.OC_HOSTED) {
-      document.body.classList.add('hosted');
-      applyLanguage();
-      loadAppVersion();
-      refreshVMs();
-      wsConnect();
-      if (window.Icons) window.Icons.refresh();
-      if (window.HostedUI) window.HostedUI.init();
-      return;
-    }
     // First run: ask for a language
     if (I18N.isFirstTime()) {
       showLanguageSelector(true);
