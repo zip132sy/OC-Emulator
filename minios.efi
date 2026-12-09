@@ -1,102 +1,97 @@
--- MiniOS 1.0 - EEPROM-only text shell (no GUI, <=4KB)
+--MiniOS 2
 local C=component
 local function fd(t)local a=C.list(t)()return a and C.proxy(a)end
-local g=fd("gpu")
-if not g then return end
+local g=fd("gpu")if not g then return end
 local fs,u=filesystem,unicode
-local w,h=g.getResolution()
-local X,Y=1,1
-local H="ls cd pwd cat echo mkdir rm mv cp df label type clear lua run reboot shutdown help"
-local function sc()g.copy(1,2,w,h-1,0,-1)g.fill(1,h,w,1," ")end
-local function nl()X=1 Y=Y+1 if Y>h then sc()Y=h end end
-local function wr(s)
-  s=tostring(s)
-  for i=1,u.len(s)do
-    local c=u.sub(s,i,i)
-    if c=="\n"then nl()
-    else if X>w then nl()end g.set(X,Y,c)X=X+1 end
-  end
+local md,it=fd("modem"),fd("internet")
+local w,h=g.getResolution()local x,y=1,1
+local H="ls cd pwd cat echo mkdir rm mv cp df clear lua run send recv wget dev reboot shutdown help"
+local function S()g.copy(1,2,w,h-1,0,-1)g.fill(1,h,w,1," ")end
+local function N()x=1 y=y+1 if y>h then S()y=h end end
+local function W(s)
+s=tostring(s)for i=1,u.len(s)do local c=u.sub(s,i,i)if c=="\n"then N()else if x>w then N()end g.set(x,y,c)x=x+1 end end
 end
-local function cl()g.fill(1,1,w,h," ")X=1 Y=1 end
-local function rd(p)
-  local f=fs.open(p,"r")if not f then return end
-  local t={}
-  while true do local c=fs.read(f,4096)if not c or c==""then break end t[#t+1]=c end
-  fs.close(f)return table.concat(t)
+local function L()g.fill(1,1,w,h," ")x=1 y=1 end
+local function R(p)
+local f=fs.open(p,"r")if not f then return end
+local t={}while 1 do local c=fs.read(f,4096)if not c or c==""then break end t[#t+1]=c end
+fs.close(f)return table.concat(t)
 end
-local function wf(p,d)local f=fs.open(p,"w")if not f then return false end fs.write(f,d)fs.close(f)return true end
-local function ok(r)if not r then wr("failed\n")end end
-local pwd="/"
-local function ab(p)
-  p=p or""local t={}
-  if p:sub(1,1)~="/"then for s in pwd:gmatch("[^/]+")do t[#t+1]=s end end
-  for s in p:gmatch("[^/]+")do if s==".."then t[#t]=nil elseif s~="."then t[#t+1]=s end end
-  return "/"..table.concat(t,"/")
+local function V(p,d)local f=fs.open(p,"w")if not f then return false end fs.write(f,d)fs.close(f)return true end
+local function K(r)if not r then W("err\n")end end
+local P="/"
+local function A(p)
+p=(p and p~="")and p or P
+if p:sub(1,1)~="/"then p=P.."/"..p end
+local t={}for s in p:gmatch("[^/]+")do if s==".."then t[#t]=nil elseif s~="."then t[#t+1]=s end end
+return "/"..table.concat(t,"/")
 end
-local function rl()
-  local s=""
-  while true do
-    local _,_,ch,code=event.pull("key_down")
-    if code==28 then wr("\n")return s end
-    if code==14 then
-      if #s>0 and X>1 then s=s:sub(1,-2)X=X-1 g.set(X,Y," ")end
-    elseif ch and ch>=32 and ch<127 then
-      local c=u.char(ch)s=s..c wr(c)
-    end
-  end
+local function I()
+local s=""while 1 do
+local _,_,c,k=event.pull("key_down")
+if k==28 then W("\n")return s end
+if k==14 then if #s>0 and x>1 then s=s:sub(1,-2)x=x-1 g.set(x,y," ")end
+elseif c and c>31 and c<127 then s=s..u.char(c)W(u.char(c))end
 end
-local function sz(n)
-  if n<1024 then return n.."B"end
-  if n<1048576 then return string.format("%.1fK",n/1024)end
-  return string.format("%.1fM",n/1048576)
 end
-local function ls(p)
-  local o,it=pcall(fs.list,p)
-  if not o or not it then wr("not found\n")return end
-  local n={}for k in it do n[#n+1]=k end table.sort(n)
-  local b=p:gsub("/+$","")
-  for _,k in ipairs(n)do wr(k..(fs.isDirectory(b.."/"..k)and"/"or"").."\n")end
+local function T(p)
+local o,t=pcall(fs.list,p)if not o or not t then W("no dir\n")return end
+local b=p:gsub("/+$","")for k in t do W(k..(fs.isDirectory(b.."/"..k)and"/"or"").."\n")end
 end
-local function rp()
-  while true do
-    wr("lua> ")local s=rl()
-    if s=="exit"or s=="quit"then break end
-    local f,e=load("return "..s)
-    if not f then f,e=load(s)end
-    if f then local o,r=pcall(f)if o then wr(r)else wr("error: "..tostring(r))end else wr("error: "..tostring(e))end
-    wr("\n")
-  end
+local D={}
+D.help=function()W(H.."\n")end
+D.clear=L
+D.pwd=function()W(P.."\n")end
+D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W("no dir\n")end end
+D.ls=function(a)T(A(a))end
+D.cat=function(a)local d=R(A(a))if d then W(d)if d:sub(-1)~="\n"then W("\n")end else W("no file\n")end end
+D.echo=function(a)
+local t,f=a:match("(.-)%s*>%s*(%S+)$")
+if not t then W(a.."\n")return end
+if V(A(f),t.."\n")then W("ok\n")else W("err\n")end
 end
-cl()
-wr("MiniOS 1.0 ["..fs.getLabel().."]\n"..H.."\n\n")
+D.mkdir=function(a)K(fs.makeDirectory(A(a)))end
+D.rm=function(a)K(fs.remove(A(a)))end
+D.mv=function(a)local s,d=a:match("(%S+)%s+(%S+)")if s then K(fs.rename(A(s),A(d)))else W("mv a b\n")end end
+D.cp=function(a)
+local s,d=a:match("(%S+)%s+(%S+)")local t=s and R(A(s))
+if not t then W("cp a b\n")elseif V(A(d),t)then W("ok\n")else W("err\n")end
+end
+D.df=function()W(math.floor(fs.spaceUsed()/1024).."/"..math.floor(fs.spaceTotal()/1024).."K\n")end
+D.lua=function()
+while 1 do
+W("lua> ")local s=I()if s=="quit"or s=="exit"then break end
+local f,e=load("return "..s)if not f then f,e=load(s)end
+if f then local o,r=pcall(f)if o then W(r)else W("err "..tostring(r))end else W("err "..tostring(e))end
+W("\n")
+end
+end
+D.run=function(a)pcall(dofile,A(a))end
+D.send=function(a)
+local d,p,m=a:match("(%S+)%s+(%d+)%s*(.*)")
+if md and d then if d=="*"then md.broadcast(tonumber(p),m)else md.send(d,tonumber(p),m)end W("sent\n")else W("send dst|* port msg\n")end
+end
+D.recv=function(a)
+local p,t=a:match("(%d+)%s*(%d*)")
+if not(md and p)then W("recv port [sec]\n")return end
+p=tonumber(p)md.open(p)
+local e,_,s,l,_,m=event.pull(tonumber(t)or 10,"modem_message")
+md.close(p)
+if e then W(s..":"..l.." "..tostring(m).."\n")else W("timeout\n")end
+end
+D.wget=function(a)
+local u,f=a:match("(%S+)%s*(%S*)")
+if not it then W("no web\n")return end
+local h,e=it.request(u)if not h then W("err "..tostring(e).."\n")return end
+local d=h.read()or""h.close()
+if f~=""then if V(A(f),d)then W("ok "..#d.."B\n")end else W(d:sub(1,2048))end
+end
+D.dev=function()for a,t in C.list()do W(t.." "..a.."\n")end end
+D.reboot=function()computer.shutdown(1)end
+D.shutdown=function()computer.shutdown()end
+L()W("MiniOS 2.0 ["..fs.getLabel().."]\n"..H.."\n\n")
 if fs.exists("/boot.lua")then pcall(dofile,"/boot.lua")end
-while true do
-  wr(pwd.."# ")
-  local c,a=rl():match("^(%S*)%s*(.*)$")
-  if c=="help"then wr(H.."\n")
-  elseif c=="clear"then cl()
-  elseif c=="pwd"then wr(pwd.."\n")
-  elseif c=="cd"then local p=ab(a)if fs.isDirectory(p)then pwd=p else wr("not a directory\n")end
-  elseif c=="ls"then ls(ab(a))
-  elseif c=="cat"or c=="type"then
-    local d=rd(ab(a))
-    if d then wr(d)if d:sub(-1)~="\n"then wr("\n")end else wr("no such file\n")end
-  elseif c=="echo"then
-    local t,f=a:match("^(.-)%s*>%s*(%S+)$")
-    if t then local p=ab(f)if wf(p,t.."\n")then wr("wrote "..p.."\n")else wr("cannot write\n")end else wr(a.."\n")end
-  elseif c=="mkdir"then ok(fs.makeDirectory(ab(a)))
-  elseif c=="rm"then ok(fs.remove(ab(a)))
-  elseif c=="mv"then local s,d=a:match("^(%S+)%s+(%S+)$")if s then ok(fs.rename(ab(s),ab(d)))else wr("usage: mv a b\n")end
-  elseif c=="cp"then
-    local s,d=a:match("^(%S+)%s+(%S+)$")
-    local t=s and rd(ab(s))
-    if t then if wf(ab(d),t)then wr("copied\n")else wr("cannot write\n")end else wr("usage: cp a b\n")end
-  elseif c=="df"then wr(sz(fs.spaceUsed()).." / "..sz(fs.spaceTotal()).."\n")
-  elseif c=="label"then if a~=""then fs.setLabel(a)end wr(tostring(fs.getLabel()).."\n")
-  elseif c=="lua"then rp()
-  elseif c=="run"then pcall(dofile,ab(a))
-  elseif c=="reboot"then computer.shutdown("reboot")
-  elseif c=="shutdown"or c=="exit"then computer.shutdown()
-  elseif c==""then
-  else wr("unknown: "..c.."\n")end
+while 1 do
+W(P.."# ")local c,a=I():match("^(%S*)%s*(.*)$")local f=D[c]
+if f then f(a)elseif c~=""then W("? "..c.."\n")end
 end
