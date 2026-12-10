@@ -1,32 +1,32 @@
 --MiniOS 2
 local C=component
-local function fd(t)local a=C.list(t)()return a and C.proxy(a)end
+function fd(t)local a=C.list(t)()return a and C.proxy(a)end
 local g=fd("gpu")if not g then return end
 local fs,u=filesystem,unicode
 local md,it=fd("modem"),fd("internet")
 local w,h=g.getResolution()local x,y=1,1
-local H="ls cd pwd cat echo mkdir rm mv cp df clear lua run send recv wget dev reboot shutdown help"
+H="ls cd cat echo mkdir rm mv cp df clear lua run send recv wget dev reboot shutdown help"
 local function S()g.copy(1,2,w,h-1,0,-1)g.fill(1,h,w,1," ")end
 local function N()x=1 y=y+1 if y>h then S()y=h end end
-local function W(s)
+function W(s)
 s=tostring(s)for i=1,u.len(s)do local c=u.sub(s,i,i)if c=="\n"then N()else if x>w then N()end g.set(x,y,c)x=x+1 end end
 end
-local function L()g.fill(1,1,w,h," ")x=1 y=1 end
-local function R(p)
+function L()g.fill(1,1,w,h," ")x=1 y=1 end
+function R(p)
 local f=fs.open(p,"r")if not f then return end
 local t={}while 1 do local c=fs.read(f,4096)if not c or c==""then break end t[#t+1]=c end
 fs.close(f)return table.concat(t)
 end
-local function V(p,d)local f=fs.open(p,"w")if not f then return false end fs.write(f,d)fs.close(f)return true end
+function V(p,d)local f=fs.open(p,"w")if not f then return false end fs.write(f,d)fs.close(f)return true end
 local function K(r)if not r then W("err\n")end end
-local P="/"
-local function A(p)
+P="/"
+function A(p)
 p=(p and p~="")and p or P
 if p:sub(1,1)~="/"then p=P.."/"..p end
 local t={}for s in p:gmatch("[^/]+")do if s==".."then t[#t]=nil elseif s~="."then t[#t+1]=s end end
 return "/"..table.concat(t,"/")
 end
-local function I()
+function I()
 local s=""while 1 do
 local _,_,c,k=event.pull("key_down")
 if k==28 then W("\n")return s end
@@ -38,10 +38,9 @@ local function T(p)
 local o,t=pcall(fs.list,p)if not o or not t then W("no dir\n")return end
 local b=p:gsub("/+$","")for k in t do W(k..(fs.isDirectory(b.."/"..k)and"/"or"").."\n")end
 end
-local D={}
+D={}
 D.help=function()W(H.."\n")end
 D.clear=L
-D.pwd=function()W(P.."\n")end
 D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W("no dir\n")end end
 D.ls=function(a)T(A(a))end
 D.cat=function(a)local d=R(A(a))if d then W(d)if d:sub(-1)~="\n"then W("\n")end else W("no file\n")end end
@@ -90,6 +89,7 @@ D.dev=function()for a,t in C.list()do W(t.." "..a.."\n")end end
 D.reboot=function()computer.shutdown(1)end
 D.shutdown=function()computer.shutdown()end
 L()W("MiniOS 2.0 ["..fs.getLabel().."]\n"..H.."\n\n")
+pcall(function()for f in fs.list("/plugins")do if f:match("%.lua$")then pcall(dofile,"/plugins/"..f)end end end)
 if fs.exists("/boot.lua")then pcall(dofile,"/boot.lua")end
 while 1 do
 W(P.."# ")local c,a=I():match("^(%S*)%s*(.*)$")local f=D[c]
