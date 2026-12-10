@@ -98,7 +98,7 @@ end
 D.dev=function()for a,t in C.list()do W(t.." "..a.."\n")end end
 D.reboot=function()computer.shutdown(1)end
 D.shutdown=function()computer.shutdown()end
-L()W("MiniOS "..fs.getLabel().."\n"..H.."\n")
+L()W("MiniOS "..(fs and fs.getLabel()or"").."\n"..H.."\n")
 pcall(function()for _,f in pairs(fs.list("/plugins"))do if f:match"%.lua$"then pcall(lf,"/plugins/"..f)end end end)
 pcall(lf,"/boot.lua")
 while 1 do
