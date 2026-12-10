@@ -122,3 +122,32 @@ end
 D.unb64=function(a)
   if it and it.decodeBase64 then W(it.decodeBase64(a).."\n")else W("not supported\n")end
 end
+
+-- Download every toolkit into /toolkits and load it immediately.
+-- install            -> Gitee (GitHub fallback)
+-- install <base-url> -> custom mirror directory
+D.install=function(a)
+  if not it then W("no web\n")return end
+  local B={a~=""and a or"https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios-plugins/"}
+  if a==""then B[2]="https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"end
+  if not fs.isDirectory("/toolkits")then fs.makeDirectory("/toolkits")end
+  for _,n in ipairs{"net","repl","files","sys","nano"}do
+    local d
+    for _,b in ipairs(B)do
+      local u=(b:sub(-1)=="/"and b or b.."/")..n..".lua"
+      local h=it.request(u)
+      if h then
+        local x=h.read()or""
+        h.close()
+        if x~=""then d=x break end
+      end
+    end
+    if d and d~=""then
+      if V("/toolkits/"..n..".lua",d)then
+        W(n.." ok\n")
+        pcall(lf,"/toolkits/"..n..".lua")
+      end
+    else W(n.." failed\n")end
+  end
+end
+
