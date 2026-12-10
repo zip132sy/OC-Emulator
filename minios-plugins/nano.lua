@@ -6,7 +6,8 @@
 local C=component
 local g=fd("gpu")
 if not g then return end
-local fs,u=filesystem,unicode
+local kb=fd("keyboard")
+local u=unicode
 local W0,H0=g.getResolution()
 local rows=H0-2
 local T={""}
@@ -15,7 +16,14 @@ local fn=""
 local dirty=false
 local msg=""
 local cut=nil
-local white,black=colors.white,colors.black
+local white,black=0xFFFFFF,0
+
+-- Wait for a key_down through the component API (works without OpenOS globals).
+local function pk(t)
+  local n,_,c,k=computer.pullSignal(t)
+  while n and n~="key_down"do n,_,c,k=computer.pullSignal(t) end
+  return c,k
+end
 
 local function line() return T[cy] or "" end
 
@@ -90,7 +98,7 @@ local function ask(label,init)
   end
   d()
   while true do
-    local _,_,ch,c=event.pull("key_down")
+    local ch,c=pk()
     if c==28 then return s end
     if c==1 then return nil end
     if c==14 then
@@ -106,7 +114,7 @@ local function confirm()
   g.set(1,H0,((" Save modified buffer? (Y/N/C) ")..string.rep(" ",W0)):sub(1,W0))
   g.setBackground(black)g.setForeground(white)
   while true do
-    local _,_,ch,c=event.pull("key_down")
+    local ch,c=pk()
     if ch and ch>0 then
       local k=u.lower(u.char(ch))
       if k=="y"or k=="n"or k=="c"then return k end
@@ -160,7 +168,7 @@ local function helpScreen()
   g.setBackground(black)g.setForeground(white)
   g.fill(1,1,W0,H0," ")
   for i=1,math.min(#lines,H0)do g.set(1,i,lines[i]:sub(1,W0)) end
-  event.pull("key_down")
+  pk()
 end
 
 local function open(arg)
@@ -211,9 +219,9 @@ D.nano=function(a)
     end
     -- A short timeout keeps the last keystroke visible quickly: pullSignal
     -- flushes the dirty screen before it blocks for the next signal.
-    local e,_,ch,c=event.pull(0.1,"key_down")
-    if e then
-      local ctrl=keyboard.isControlPressed()
+    local ch,c=pk(0.1)
+    if c then
+      local ctrl=kb and kb.isControlPressed()
       msg=""
       if c==0x1D or c==0x9D or c==0x2A or c==0x36 or c==0x38 or c==0xB8 then
         -- modifier key itself
