@@ -1,5 +1,5 @@
--- net.lua - networking commands for MiniOS (disk plugin)
--- Install: copy to /plugins/net.lua. Adds: dev, send, recv, wget.
+-- net.lua - networking commands for MiniOS (disk toolkit)
+-- Install: copy to /toolkits/net.lua. Adds: dev, send, recv, wget.
 local md,it=fd("modem"),fd("internet")
 D.dev=function()for a,t in component.list()do W(t.." "..a.."\n")end end
 D.send=function(a)
@@ -32,4 +32,3 @@ D.wget=function(a)
     if V(A(f),d)then W("ok "..#d.."B\n")end
   else W(d:sub(1,2048))end
 end
-H=H.." dev send recv wget"

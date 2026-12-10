@@ -1,5 +1,5 @@
--- nano.lua - nano-like full-screen editor for MiniOS (disk plugin)
--- Install: copy to /plugins/nano.lua on the VM disk; it does not use the 4KB EEPROM.
+-- nano.lua - nano-like full-screen editor for MiniOS (disk toolkit)
+-- Install: copy to /toolkits/nano.lua on the VM disk; it does not use the 4KB EEPROM.
 -- Usage: nano <file>   or   nano http://host/file   (internet card required for URLs)
 -- Keys: arrows/Home/End/PgUp/PgDn move, ^O save, ^X exit, ^K cut line,
 --       ^U paste line, ^F find, ^G help, ^C position.
@@ -313,4 +313,3 @@ D.nano=function(a)
 end
 
 D.edit=D.nano
-H=H.." nano"

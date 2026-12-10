@@ -1,5 +1,5 @@
--- repl.lua - Lua REPL for MiniOS (disk plugin)
--- Install: copy to /plugins/repl.lua. Adds: lua.
+-- repl.lua - Lua REPL for MiniOS (disk toolkit)
+-- Install: copy to /toolkits/repl.lua. Adds: lua.
 D.lua=function()
   while 1 do
     W("lua> ")local s=I()
@@ -13,4 +13,3 @@ D.lua=function()
     W("\n")
   end
 end
-H=H.." lua"

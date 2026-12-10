@@ -1,5 +1,5 @@
--- files.lua - cp / mv for MiniOS (disk plugin)
--- Install: copy to /plugins/files.lua. Adds: cp, mv.
+-- files.lua - cp / mv for MiniOS (disk toolkit)
+-- Install: copy to /toolkits/files.lua. Adds: cp, mv.
 D.cp=function(a)
   local s,d=a:match("(%S+)%s+(%S+)")
   local t=s and R(A(s))
@@ -14,4 +14,3 @@ D.mv=function(a)
   if t and V(A(d),t)and fs.remove(A(s))then return end
   W("err\n")
 end
-H=H.." cp mv"

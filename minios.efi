@@ -13,11 +13,11 @@ end
 ram.isDirectory=function(p)return F[p]==true end
 ram.makeDirectory=function(p)F[p]=true return true end
 ram.open=function(p,m)
-if m:match"r"then if type(F[p])~="string"then return end Q[#Q+1]={p=p,i=1}
+if m=="r"then if type(F[p])~="string"then return end Q[#Q+1]={p=p,i=1}
 else
 local q=""
 for s in p:gmatch"[^/]+"do local n=q.."/"..s if n~=p then F[n]=true end q=n end
-F[p]=m:match"w"and""or(F[p]or"")
+F[p]=m=="w"and""or(F[p]or"")
 Q[#Q+1]={p=p,i=#F[p]+1}
 end
 return #Q
@@ -36,7 +36,6 @@ return true
 end
 fs=C.proxy(C.invoke(C.list("eeprom")(),"getData")or"")or ram
 local w,h=g.getResolution()local x,y=1,1
-H="ls cd pwd cat echo mkdir rm mount run reboot shutdown"
 local function S()g.copy(1,2,w,h-1,0,-1)g.fill(1,h,w,1," ")end
 local function N()x=1 y=y+1 if y>h then S()y=h end end
 function W(s)
@@ -74,7 +73,7 @@ local b=p:gsub("/+$","")for _,k in pairs(t)do W(k..(fs.isDirectory(b.."/"..k)and
 end
 D={}
 D.run=lf
-D.help=function()W(H.."\n")end
+D.help=function()local t={}for k in pairs(D)do t[#t+1]=k end table.sort(t)W(table.concat(t," ").."\n")end
 D.pwd=function()W(P.."\n")end
 D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W("no dir\n")end end
 D.ls=function(a)T(A(a))end
@@ -102,9 +101,9 @@ fs=v P="/"W("ok\n")
 end
 D.reboot=function()computer.shutdown(1)end
 D.shutdown=function()computer.shutdown()end
-L()W("MiniOS\n"..H.."\n")
-pcall(function()for _,f in pairs(fs.list("/plugins"))do if f:match"%.lua$"then pcall(lf,"/plugins/"..f)end end end)
+pcall(function()for _,f in pairs(fs.list("/toolkits"))do if f:match"%.lua$"then pcall(lf,"/toolkits/"..f)end end end)
 pcall(lf,"/boot.lua")
+L()W("MiniOS\n")D.help()
 while 1 do
 W(P.."# ")local c,a=I():match("^(%S*)%s*(.*)$")local f=D[c]
 if f then f(a)elseif c~=""then W("? "..c.."\n")end
