@@ -3,7 +3,7 @@ local C=component
 function fd(t)local a=C.list(t)()return a and C.proxy(a)end
 local g=fd("gpu")if not g then return end
 local u=unicode
-local fs=C.proxy(computer.getBootAddress()or"")or fd("filesystem")
+local fs=C.proxy(C.invoke(C.list("eeprom")(),"getData")or"")or fd("filesystem")
 local md,it=fd("modem"),fd("internet")
 local w,h=g.getResolution()local x,y=1,1
 H="ls cd pwd cat echo mkdir rm mv cp clear lua run send recv wget dev reboot shutdown"
@@ -60,7 +60,7 @@ D.rm=function(a)K(fs.remove(A(a)))end
 D.mv=function(a)local s,d=a:match("(%S+)%s+(%S+)")if s then K(fs.rename(A(s),A(d)))else W("mv a b\n")end end
 D.cp=function(a)
 local s,d=a:match("(%S+)%s+(%S+)")local t=s and R(A(s))
-if not t then W("cp a b\n")elseif V(A(d),t)then W("ok\n")else W("err\n")end
+if not t then W("cp a b\n")else V(A(d),t)end
 end
 D.lua=function()
 while 1 do
@@ -72,7 +72,7 @@ end
 end
 D.send=function(a)
 local d,p,m=a:match("(%S+)%s+(%d+)%s*(.*)")
-if md and d then if d=="*"then md.broadcast(tonumber(p),m)else md.send(d,tonumber(p),m)end W("sent\n")end
+if md and d then if d=="*"then md.broadcast(tonumber(p),m)else md.send(d,tonumber(p),m)end end
 end
 D.recv=function(a)
 local p,t=a:match("(%d+)%s*(%d*)")
