@@ -5,7 +5,7 @@ local g=fd("gpu")if not g then return end
 local fs,u=filesystem,unicode
 local md,it=fd("modem"),fd("internet")
 local w,h=g.getResolution()local x,y=1,1
-H="ls cd cat echo mkdir rm mv cp df clear lua run send recv wget dev reboot shutdown help"
+H="ls cd pwd cat echo mkdir rm mv cp df clear lua run send recv wget dev reboot shutdown help"
 local function S()g.copy(1,2,w,h-1,0,-1)g.fill(1,h,w,1," ")end
 local function N()x=1 y=y+1 if y>h then S()y=h end end
 function W(s)
@@ -41,6 +41,7 @@ end
 D={}
 D.help=function()W(H.."\n")end
 D.clear=L
+D.pwd=function()W(P.."\n")end
 D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W("no dir\n")end end
 D.ls=function(a)T(A(a))end
 D.cat=function(a)local d=R(A(a))if d then W(d)if d:sub(-1)~="\n"then W("\n")end else W("no file\n")end end
@@ -68,11 +69,11 @@ end
 D.run=function(a)pcall(dofile,A(a))end
 D.send=function(a)
 local d,p,m=a:match("(%S+)%s+(%d+)%s*(.*)")
-if md and d then if d=="*"then md.broadcast(tonumber(p),m)else md.send(d,tonumber(p),m)end W("sent\n")else W("send dst|* port msg\n")end
+if md and d then if d=="*"then md.broadcast(tonumber(p),m)else md.send(d,tonumber(p),m)end W("sent\n")else W("send dst port msg\n")end
 end
 D.recv=function(a)
 local p,t=a:match("(%d+)%s*(%d*)")
-if not(md and p)then W("recv port [sec]\n")return end
+if not(md and p)then W("recv port sec\n")return end
 p=tonumber(p)md.open(p)
 local e,_,s,l,_,m=event.pull(tonumber(t)or 10,"modem_message")
 md.close(p)
@@ -88,9 +89,9 @@ end
 D.dev=function()for a,t in C.list()do W(t.." "..a.."\n")end end
 D.reboot=function()computer.shutdown(1)end
 D.shutdown=function()computer.shutdown()end
-L()W("MiniOS 2.0 ["..fs.getLabel().."]\n"..H.."\n\n")
-pcall(function()for f in fs.list("/plugins")do if f:match("%.lua$")then pcall(dofile,"/plugins/"..f)end end end)
-if fs.exists("/boot.lua")then pcall(dofile,"/boot.lua")end
+L()W("MiniOS 2.0 ["..fs.getLabel().."]\n"..H.."\n")
+pcall(function()for f in fs.list("/plugins")do if f:match"%.lua$"then pcall(dofile,"/plugins/"..f)end end end)
+pcall(dofile,"/boot.lua")
 while 1 do
 W(P.."# ")local c,a=I():match("^(%S*)%s*(.*)$")local f=D[c]
 if f then f(a)elseif c~=""then W("? "..c.."\n")end
