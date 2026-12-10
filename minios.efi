@@ -5,7 +5,6 @@ local g=fd("gpu")if not g then return end
 local u=unicode
 local F,Q={["/"]=true},{}
 local ram={}
-ram.getLabel=function()return"RAM"end
 ram.list=function(p)
 local q=p=="/"and"/"or p.."/"local o={}
 for k in pairs(F)do if k:sub(1,#q)==q then local n=k:sub(#q+1)if not n:find"/"then o[#o+1]=n end end end
@@ -56,7 +55,7 @@ P="/"
 function A(p)
 p=(p and p~="")and p or P
 if p:sub(1,1)~="/"then p=P.."/"..p end
-local t={}for s in p:gmatch("[^/]+")do if s==".."then t[#t]=nil elseif s~="."then t[#t+1]=s end end
+local t={}for s in p:gmatch"[^/]+"do if s==".."then t[#t]=nil elseif s~="."then t[#t+1]=s end end
 return "/"..table.concat(t,"/")
 end
 function I()
@@ -88,20 +87,22 @@ end
 D.mkdir=function(a)K(fs.makeDirectory(A(a)))end
 D.rm=function(a)K(fs.remove(A(a)))end
 D.mount=function(a)
-a=a:gsub("%s","")
+a=a:gsub("%s",""):lower()
 if a==""then
 W("ram\n")
 for ad,t in C.list()do if t=="filesystem"then local v=C.proxy(ad)W(ad.." "..(v.getLabel()or"").."\n")end end
 return
 end
 if a=="ram"then fs=ram P="/"W("RAM\n")return end
-local v=C.proxy(a)
-if not v or C.type(a)~="filesystem"then W("not a filesystem\n")return end
-fs=v P="/"W((v.getLabel()or"disk").."\n")
+local v,n
+for x,t in C.list()do if t=="filesystem"and x:sub(1,#a)==a then v=C.proxy(x)n=(n or 0)+1 end end
+if not v then W("no fs\n")return end
+if n>1 then W("amb\n")return end
+fs=v P="/"W("ok\n")
 end
 D.reboot=function()computer.shutdown(1)end
 D.shutdown=function()computer.shutdown()end
-L()W("MiniOS "..(fs.getLabel()or"").."\n"..H.."\n")
+L()W("MiniOS\n"..H.."\n")
 pcall(function()for _,f in pairs(fs.list("/plugins"))do if f:match"%.lua$"then pcall(lf,"/plugins/"..f)end end end)
 pcall(lf,"/boot.lua")
 while 1 do
