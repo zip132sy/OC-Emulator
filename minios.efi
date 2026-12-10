@@ -3,10 +3,41 @@ local C=component
 function fd(t)local a=C.list(t)()return a and C.proxy(a)end
 local g=fd("gpu")if not g then return end
 local u=unicode
-local fs=C.proxy(C.invoke(C.list("eeprom")(),"getData")or"")or fd("filesystem")
-local md,it=fd("modem"),fd("internet")
+local F,Q={["/"]=true},{}
+local ram={}
+ram.getLabel=function()return"RAM"end
+ram.list=function(p)
+local q=p=="/"and"/"or p.."/"local o={}
+for k in pairs(F)do if k:sub(1,#q)==q then local n=k:sub(#q+1)if not n:find"/"then o[#o+1]=n end end end
+return o
+end
+ram.isDirectory=function(p)return F[p]==true end
+ram.makeDirectory=function(p)F[p]=true return true end
+ram.open=function(p,m)
+if m:match"r"then if type(F[p])~="string"then return end Q[#Q+1]={p=p,i=1}
+else
+local q=""
+for s in p:gmatch"[^/]+"do local n=q.."/"..s if n~=p then F[n]=true end q=n end
+F[p]=m:match"w"and""or(F[p]or"")
+Q[#Q+1]={p=p,i=#F[p]+1}
+end
+return #Q
+end
+ram.read=function(h,n)
+local x=Q[h]if not x then return end
+local d=F[x.p]or""if x.i>#d then return end
+local s=d:sub(x.i,x.i+(n or #d)-1)x.i=x.i+#s return s
+end
+ram.write=function(h,d)local x=Q[h]if not x then return false end F[x.p]=F[x.p]:sub(1,x.i-1)..d x.i=x.i+#d return true end
+ram.close=function(h)Q[h]=nil return true end
+ram.remove=function(p)
+if F[p]==nil then return false end
+local q=p.."/"for k in pairs(F)do if k==p or k:sub(1,#q)==q then F[k]=nil end end
+return true
+end
+fs=C.proxy(C.invoke(C.list("eeprom")(),"getData")or"")or ram
 local w,h=g.getResolution()local x,y=1,1
-H="ls cd pwd cat echo mkdir rm mv cp clear lua run send recv wget dev reboot shutdown"
+H="ls cd pwd cat echo mkdir rm mount run reboot shutdown"
 local function S()g.copy(1,2,w,h-1,0,-1)g.fill(1,h,w,1," ")end
 local function N()x=1 y=y+1 if y>h then S()y=h end end
 function W(s)
@@ -45,7 +76,6 @@ end
 D={}
 D.run=lf
 D.help=function()W(H.."\n")end
-D.clear=L
 D.pwd=function()W(P.."\n")end
 D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W("no dir\n")end end
 D.ls=function(a)T(A(a))end
@@ -57,48 +87,21 @@ V(A(f),t.."\n")
 end
 D.mkdir=function(a)K(fs.makeDirectory(A(a)))end
 D.rm=function(a)K(fs.remove(A(a)))end
-D.mv=function(a)local s,d=a:match("(%S+)%s+(%S+)")if s then K(fs.rename(A(s),A(d)))else W("mv a b\n")end end
-D.cp=function(a)
-local s,d=a:match("(%S+)%s+(%S+)")local t=s and R(A(s))
-if not t then W("cp a b\n")else V(A(d),t)end
+D.mount=function(a)
+a=a:gsub("%s","")
+if a==""then
+W("ram\n")
+for ad,t in C.list()do if t=="filesystem"then local v=C.proxy(ad)W(ad.." "..(v.getLabel()or"").."\n")end end
+return
 end
-D.lua=function()
-while 1 do
-W("lua> ")local s=I()if s=="quit"then break end
-local f,e=load("return "..s)if not f then f,e=load(s)end
-if f then local o,r=pcall(f)if o then W(tostring(r))else W("err "..tostring(r))end else W("err "..tostring(e))end
-W("\n")
+if a=="ram"then fs=ram P="/"W("RAM\n")return end
+local v=C.proxy(a)
+if not v or C.type(a)~="filesystem"then W("not a filesystem\n")return end
+fs=v P="/"W((v.getLabel()or"disk").."\n")
 end
-end
-D.send=function(a)
-local d,p,m=a:match("(%S+)%s+(%d+)%s*(.*)")
-if md and d then if d=="*"then md.broadcast(tonumber(p),m)else md.send(d,tonumber(p),m)end end
-end
-D.recv=function(a)
-local p,t=a:match("(%d+)%s*(%d*)")
-if not(md and p)then return end
-p=tonumber(p)md.open(p)
-local to=tonumber(t)or 10
-local e,s,l,m
-while 1 do
-local n,_,sa,po,_,ms=computer.pullSignal(to)
-if not n then break end
-if n=="modem_message"then e=1 s=sa l=po m=ms break end
-end
-md.close(p)
-if e then W(s..":"..l.." "..tostring(m).."\n")else W("timeout\n")end
-end
-D.wget=function(a)
-local u,f=a:match("(%S+)%s*(%S*)")
-if not it then W("no web\n")return end
-local h,e=it.request(u)if not h then W("err "..tostring(e).."\n")return end
-local d=h.read()or""h.close()
-if f~=""then if V(A(f),d)then W("ok "..#d.."B\n")end else W(d:sub(1,2048))end
-end
-D.dev=function()for a,t in C.list()do W(t.." "..a.."\n")end end
 D.reboot=function()computer.shutdown(1)end
 D.shutdown=function()computer.shutdown()end
-L()W("MiniOS "..(fs and fs.getLabel()or"").."\n"..H.."\n")
+L()W("MiniOS "..(fs.getLabel()or"").."\n"..H.."\n")
 pcall(function()for _,f in pairs(fs.list("/plugins"))do if f:match"%.lua$"then pcall(lf,"/plugins/"..f)end end end)
 pcall(lf,"/boot.lua")
 while 1 do
