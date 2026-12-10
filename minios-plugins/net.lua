@@ -1,34 +1,124 @@
--- net.lua - networking commands for MiniOS (disk toolkit)
--- Install: copy to /toolkits/net.lua. Adds: dev, send, recv, wget.
-local md,it=fd("modem"),fd("internet")
-D.dev=function()for a,t in component.list()do W(t.." "..a.."\n")end end
+-- net.lua - networking toolkit for MiniOS (disk toolkit)
+-- Install: copy to /toolkits/net.lua.
+-- Commands: dev, net, open, close, ports, send, broadcast, recv,
+--           wget, curl, post, put, b64, unb64.
+local C=component
+local mad=C.list("modem")()
+local md=mad and C.proxy(mad)or nil
+local it=fd("internet")
+
+local function show(h,max)
+  local d=h.read()or""
+  h.close()
+  W(d:sub(1,max or 2048))
+  if d:sub(-1)~="\n"then W"\n"end
+end
+
+D.dev=function()for a,t in C.list()do W(t.." "..a.."\n")end end
+
+D.net=function()
+  W("modem "..(mad or"none").."\n")
+  if md then
+    local ok,s=pcall(md.getStrength)
+    if ok then W("strength "..tostring(s).."\n")end
+  end
+  W("internet "..(it and"on"or"off").."\n")
+end
+
+D.open=function(a)
+  local p=tonumber(a)
+  if md and p then md.open(p)end
+end
+
+D.close=function(a)
+  local p=tonumber(a)
+  if md and p then md.close(p)end
+end
+
+D.ports=function()
+  if not md then W("no modem\n")return end
+  local ok,t=pcall(md.getOpenPorts)
+  W(ok and table.concat(t," ")or"?" )
+  W"\n"
+end
+
 D.send=function(a)
   local d,p,m=a:match("(%S+)%s+(%d+)%s*(.*)")
   if md and d then
     if d=="*"then md.broadcast(tonumber(p),m)else md.send(d,tonumber(p),m)end
   end
 end
+
+D.broadcast=function(a)
+  local p,m=a:match("(%d+)%s*(.*)")
+  if md and p then md.broadcast(tonumber(p),m)end
+end
+
 D.recv=function(a)
-  local p,t=a:match("(%d+)%s*(%d*)")
+  local p,t,n=a:match("^(%d+)%s*(%d*)%s*(%d*)$")
   if not(md and p)then return end
-  p=tonumber(p)md.open(p)
+  p=tonumber(p)
   local to=tonumber(t)or 10
-  local e,s,l,m
-  while 1 do
-    local n,_,sa,po,_,ms=computer.pullSignal(to)
-    if not n then break end
-    if n=="modem_message"then e=1 s=sa l=po m=ms break end
+  n=tonumber(n)or 1
+  md.open(p)
+  for i=1,n do
+    local e,s,l,m
+    while true do
+      local x,_,sa,po,_,ms=computer.pullSignal(to)
+      if not x then break end
+      if x=="modem_message"then e=true s=sa l=po m=ms break end
+    end
+    if not e then
+      if i==1 then W("timeout\n")end
+      break
+    end
+    W(s..":"..l.." "..tostring(m).."\n")
   end
   md.close(p)
-  if e then W(s..":"..l.." "..tostring(m).."\n")else W("timeout\n")end
 end
+
 D.wget=function(a)
   local u,f=a:match("(%S+)%s*(%S*)")
   if not it then W("no web\n")return end
   local h,e=it.request(u)
   if not h then W("err "..tostring(e).."\n")return end
-  local d=h.read()or""h.close()
+  local d=h.read()or""
+  h.close()
   if f~=""then
     if V(A(f),d)then W("ok "..#d.."B\n")end
   else W(d:sub(1,2048))end
+end
+
+D.curl=function(a)
+  if not it then W("no web\n")return end
+  local h,e=it.request(a)
+  if not h then W("err "..tostring(e).."\n")return end
+  show(h)
+end
+
+D.post=function(a)
+  if not it then W("no web\n")return end
+  local u,d=a:match("^(%S+)%s*(.*)$")
+  local h,e=it.request(u,d)
+  if not h then W("err "..tostring(e).."\n")return end
+  show(h)
+end
+
+D.put=function(a)
+  if not it then W("no web\n")return end
+  local u,f=a:match("^(%S+)%s+(%S+)$")
+  if not u then W("put url file\n")return end
+  local d=R(A(f))
+  if d==nil then W("no file\n")return end
+  local h,e=it.request(u,d)
+  if not h then W("err "..tostring(e).."\n")return end
+  show(h)
+end
+
+D.b64=function(a)
+  if it and it.encodeBase64 then W(it.encodeBase64(a).."\n")else W("not supported\n")end
+end
+
+D.unb64=function(a)
+  if it and it.decodeBase64 then W(it.decodeBase64(a).."\n")else W("not supported\n")end
 end
