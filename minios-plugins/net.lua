@@ -129,8 +129,8 @@ end
 D.installall=nil
 function installall(a)
   if not it then W("no web\n")return end
-  local B={a~=""and a or"https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios-plugins/"}
-  if a==""then B[2]="https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"end
+  local B={a~=""and a or"https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"}
+  if a==""then B[2]="https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios-plugins/"end
   if not fs.isDirectory("/toolkits")then fs.makeDirectory("/toolkits")end
   for _,n in ipairs{"net","repl","files","sys","nano","mount"}do
     local d
