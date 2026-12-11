@@ -7,9 +7,23 @@ local mad=C.list("modem")()
 local md=mad and C.proxy(mad)or nil
 local it=fd("internet")
 
-local function show(h,max)
-  local d=h.read()or""
+-- Real OC returns the response asynchronously: finishConnect waits for it,
+-- and read may return "" before data arrives, so loop until EOF.
+local function rd(h)
+  if h.finishConnect then pcall(h.finishConnect) end
+  local t={}
+  local k=0
+  while k<100 do
+    local c=h.read(4096)
+    if c==nil then break end
+    if c~=""then t[#t+1]=c k=0 else k=k+1 computer.pullSignal(.1) end
+  end
   h.close()
+  return table.concat(t)
+end
+
+local function show(h,max)
+  local d=rd(h)
   W(d:sub(1,max or 2048))
   if d:sub(-1)~="\n"then W"\n"end
 end
@@ -82,8 +96,7 @@ D.wget=function(a)
   if not it then W("no web\n")return end
   local h,e=it.request(u)
   if not h then W("err "..tostring(e).."\n")return end
-  local d=h.read()or""
-  h.close()
+  local d=rd(h)
   if f~=""then
     if V(A(f),d)then W("ok "..#d.."B\n")end
   else W(d:sub(1,2048))end
@@ -138,8 +151,7 @@ function installall(a)
       local u=(b:sub(-1)=="/"and b or b.."/")..n..".lua"
       local h=it.request(u)
       if h then
-        local x=h.read()or""
-        h.close()
+        local x=rd(h)
         if x~=""then d=x break end
       end
     end

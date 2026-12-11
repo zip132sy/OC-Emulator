@@ -88,9 +88,10 @@ D.rm=function(a)K(fs.remove(A(a)))end
 D.install=function(a)
 local i=fd("internet")if not i then W("no web\n")return end
 local b=a~=""and a or"https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"
-local h=i.request(b.."net.lua")if not h then W("err\n")return end
+local h=i.request(b.."net.lua")if not h then return end
+pcall(h.finishConnect)
 local d=h.read()or""h.close()
-if d==""then W("empty\n")return end
+if d==""then return end
 fs.makeDirectory("/toolkits")
 if V("/toolkits/net.lua",d)then pcall(lf,"/toolkits/net.lua")if installall then installall(a)end end
 end
