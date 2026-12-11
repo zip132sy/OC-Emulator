@@ -4,7 +4,7 @@ function fd(t)local a=C.list(t)()return a and C.proxy(a)end
 local g=fd("gpu")if not g then return end
 local u=unicode
 local F,Q={["/"]=true},{}
-local ram={}
+ram={}
 ram.list=function(p)
 local q=p=="/"and"/"or p.."/"local o={}
 for k in pairs(F)do if k:sub(1,#q)==q then local n=k:sub(#q+1)if not n:find"/"then o[#o+1]=n end end end
@@ -85,19 +85,14 @@ V(A(f),t.."\n")
 end
 D.mkdir=function(a)K(fs.makeDirectory(A(a)))end
 D.rm=function(a)K(fs.remove(A(a)))end
-D.mount=function(a)
-a=a:gsub("%s",""):lower()
-if a==""then
-W("ram\n")
-for ad,t in C.list()do if t=="filesystem"then local v=C.proxy(ad)W(ad.." "..(v.getLabel()or"").."\n")end end
-return
-end
-if a=="ram"then fs=ram P="/"W("RAM\n")return end
-local v,n
-for x,t in C.list()do if t=="filesystem"and x:sub(1,#a)==a then v=C.proxy(x)n=(n or 0)+1 end end
-if not v then W("no fs\n")return end
-if n>1 then W("amb\n")return end
-fs=v P="/"W("ok\n")
+D.install=function(a)
+local i=fd("internet")if not i then W("no web\n")return end
+local b=a~=""and a or"https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios-plugins/"
+local h=i.request(b.."net.lua")if not h then W("err\n")return end
+local d=h.read()or""h.close()
+if d==""then W("empty\n")return end
+fs.makeDirectory("/toolkits")
+if V("/toolkits/net.lua",d)then pcall(lf,"/toolkits/net.lua")if installall then installall(a)end end
 end
 D.reboot=function()computer.shutdown(1)end
 D.shutdown=function()computer.shutdown()end

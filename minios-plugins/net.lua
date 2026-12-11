@@ -125,13 +125,14 @@ end
 
 -- Download every toolkit into /toolkits and load it immediately.
 -- install            -> Gitee (GitHub fallback)
--- install <base-url> -> custom mirror directory
-D.install=function(a)
+-- install <base-url> -> custom mirror directory (must end with /)
+D.installall=nil
+function installall(a)
   if not it then W("no web\n")return end
   local B={a~=""and a or"https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios-plugins/"}
   if a==""then B[2]="https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"end
   if not fs.isDirectory("/toolkits")then fs.makeDirectory("/toolkits")end
-  for _,n in ipairs{"net","repl","files","sys","nano"}do
+  for _,n in ipairs{"net","repl","files","sys","nano","mount"}do
     local d
     for _,b in ipairs(B)do
       local u=(b:sub(-1)=="/"and b or b.."/")..n..".lua"
@@ -150,4 +151,6 @@ D.install=function(a)
     else W(n.." failed\n")end
   end
 end
+
+D.install=function(a)installall(a)end
 
