@@ -133,6 +133,28 @@ I = function()
     cx, cy = x2, y2
   end
 
+  local function posxy()
+    local x2, y2 = lx, ly
+    for _ = 1, pos - 1 do
+      if x2 > w then x2 = 1 y2 = y2 + 1 end
+      x2 = x2 + 1
+    end
+    return x2, y2
+  end
+
+  local function showcur(on)
+    if not g.setBackground then return end
+    local x2, y2 = posxy()
+    local ch = pos <= u.len(s) and u.sub(s, pos, pos) or " "
+    if on then
+      g.setBackground(0xFFFFFF) g.setForeground(0)
+      g.set(x2, y2, ch)
+      g.setBackground(0) g.setForeground(0xFFFFFF)
+    else
+      g.set(x2, y2, ch)
+    end
+  end
+
   local function redraw()
     local x2, y2 = lx, ly
     local n = u.len(s)
@@ -145,11 +167,14 @@ I = function()
     end
     old = n
     endpos()
+    showcur(true)
   end
 
+  redraw()
   while true do
     local ev, _, c, k = computer.pullSignal()
     if ev == "key_down" then
+      showcur(false)
       if k == 28 then
         W"\n"
         if s ~= "" and HIST[#HIST] ~= s then
@@ -205,6 +230,7 @@ I = function()
         pos = pos + 1
         redraw()
       end
+      showcur(true)
     end
   end
 end
