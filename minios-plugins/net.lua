@@ -27,6 +27,25 @@ local function show(h,max)
   if d:sub(-1)~="\n"then W"\n"end
 end
 
+-- Remember the current volume as the boot volume (the EEPROM data field), so the
+-- next boot loads /toolkits from it instead of landing on another filesystem.
+-- Returns true when the address could be stored (read-only EEPROMs refuse).
+local function saveVol()
+  local a=fs and fs.address
+  if not a then
+    for x,t in C.list()do
+      if t=="filesystem"then
+        local ok,p=pcall(C.proxy,x)
+        if ok and p==fs then a=x break end
+      end
+    end
+  end
+  local e=a and C.list("eeprom")()
+  if not e then return false end
+  local ok,r=pcall(C.invoke,e,"setData",a)
+  return ok and r~=false
+end
+
 D.dev=function()for a,t in C.list()do W(t.." "..a.."\n")end end
 
 D.net=function()
@@ -144,6 +163,7 @@ function installall(a)
   local B={a~=""and a or"https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"}
   if a==""then B[2]="https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios-plugins/"end
   if not fs.isDirectory("/toolkits")then fs.makeDirectory("/toolkits")end
+  local saved=0
   for _,n in ipairs{"net","repl","files","sys","nano","mount"}do
     local d
     for _,b in ipairs(B)do
@@ -158,9 +178,11 @@ function installall(a)
       if V("/toolkits/"..n..".lua",d)then
         W(n.." ok\n")
         pcall(lf,"/toolkits/"..n..".lua")
+        saved=saved+1
       else W(n.." ro\n")end
     else W(n.." failed\n")end
   end
+  if saved>0 then W(saveVol()and"boot vol saved\n"or"boot vol ro\n")end
 end
 
 D.install=function(a)installall(a)end
