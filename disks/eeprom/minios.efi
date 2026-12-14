@@ -73,21 +73,23 @@ end
 D={}
 D.run=lf
 D.help=function()local t={}for k in pairs(D)do t[#t+1]=k end table.sort(t)W(table.concat(t," ").."\n")end
+D.pwd=function()W(P.."\n")end
 D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W"no dir\n"end end
 D.ls=function(a)T(A(a))end
 D.cat=function(a)local d=R(A(a))if d then W(d)else W"no file\n"end end
-D.mkdir=function(a)if not fs.makeDirectory(A(a))then W"err\n"end end
-D.rm=function(a)if not fs.remove(A(a))then W"err\n"end end
+D.echo=function(a)local t,f=a:match("(.-)%s*>%s*(%S+)$")if t then V(A(f),t.."\n")else W(a.."\n")end end
+D.mkdir=function(a)if not fs.makeDirectory(A(a))then W"er\n"end end
+D.rm=function(a)if not fs.remove(A(a))then W"er\n"end end
 D.install=function(a)
-local i=fd("internet")if not i then W"no net\n"return end
+local i=fd("internet")if not i then W"ne\n"return end
 local b=a~=""and a or"https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"
 W"dl\n"
-local h,e=i.request(b.."net.lua")if not h then W("req "..tostring(e).." http="..tostring(i.isHttpEnabled and i.isHttpEnabled()).."\n")return end
-local d=""local r
+local h,e=i.request(b.."net.lua")if not h then W("req "..tostring(e).."\n")return end
+local d,r=""
 for i=1,600 do local c,x=h.read(4096)if not c then r=x break end d=d..c if c==""then computer.pullSignal(.1)end end
-if d==""then W("r="..tostring(r).." s="..tostring(h.response()).."\n")return end
-local f,er=load(d)
-if not f then W(tostring(er).."\n")return end
+if d==""then W("to "..tostring(r or h.response()).."\n")return end
+local f=load(d)
+if not f then W"bad\n"return end
 pcall(f)
 if installall then installall(a)end
 end
