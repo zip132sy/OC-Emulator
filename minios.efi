@@ -34,7 +34,7 @@ if not F[p]then return end
 local q=p.."/"for k in pairs(F)do if k==p or k:sub(1,#q)==q then F[k]=nil end end
 return true
 end
-fs=C.proxy(C.invoke(C.list("eeprom")(),"getData")or"")or ram
+fs=C.proxy(C.invoke(C.list("eeprom")(),"getData")or"")or fd("filesystem")or ram
 local w,h=g.getResolution()local x,y=1,1
 local function S()g.copy(1,2,w,h-1,0,-1)g.fill(1,h,w,1," ")end
 local function N()x=1 y=y+1 if y>h then S()y=h end end

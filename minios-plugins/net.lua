@@ -136,7 +136,7 @@ D.unb64=function(a)
 end
 
 -- Download every toolkit into /toolkits and load it immediately.
--- install            -> Gitee (GitHub fallback)
+-- install            -> GitHub raw (Gitee raw fallback)
 -- install <base-url> -> custom mirror directory (must end with /)
 D.installall=nil
 function installall(a)
@@ -158,7 +158,7 @@ function installall(a)
       if V("/toolkits/"..n..".lua",d)then
         W(n.." ok\n")
         pcall(lf,"/toolkits/"..n..".lua")
-      end
+      else W(n.." ro\n")end
     else W(n.." failed\n")end
   end
 end
