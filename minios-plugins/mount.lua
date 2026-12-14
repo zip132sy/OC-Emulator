@@ -2,7 +2,7 @@
 -- Install: copy to /toolkits/mount.lua. Adds: mount, plus drive letters.
 -- The letter layer lives here instead of the 4KB core: R: is always RAM and
 -- the boot volume becomes C: (or the letter that already points at it).
---   mount                  list letters and volumes (* = current)
+--   mount                  list letters, volumes and disks without a letter
 --   mount C | mount R      switch to a letter (R = RAM)
 --   mount <addr-prefix>    switch to that disk, binding a free letter if needed
 --   mount D <prefix|ram|C> bind letter D to a volume and switch to it
@@ -167,16 +167,32 @@ D.mount = function(a)
   if y:sub(1, 1) == "=" then y = y:sub(2) end
   if x == "" then
     W("R: ram\n")
+    local used = {}
     for c = 65, 90 do
       local l = string.char(c)
       local v = DRV[l]
       if v then
+        if ADR[l] then used[ADR[l]] = true end
         local lab = ""
         if v.getLabel then
           local ok, r = pcall(v.getLabel)
           if ok and r then lab = tostring(r) end
         end
         W((P:sub(1, 2) == l .. ":" and "*" or " ") .. l .. ": " .. tostring(ADR[l] or "?") .. " " .. lab .. "\n")
+      end
+    end
+    -- filesystems that have no letter yet: show their address so they can be mounted
+    for ad, t in component.list() do
+      if t == "filesystem" and not used[ad] then
+        local ok, v = pcall(component.proxy, ad)
+        if ok and v then
+          local lab = ""
+          if v.getLabel then
+            local ok2, r = pcall(v.getLabel)
+            if ok2 and r then lab = tostring(r) end
+          end
+          W("  " .. ad .. " " .. lab .. "\n")
+        end
       end
     end
     return
