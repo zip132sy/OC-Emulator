@@ -7,13 +7,12 @@ local mad=C.list("modem")()
 local md=mad and C.proxy(mad)or nil
 local it=fd("internet")
 
--- Real OC returns the response asynchronously: finishConnect waits for it,
--- and read may return "" before data arrives, so loop until EOF.
+-- Real OC returns the response asynchronously: read may return "" before
+-- data arrives, so loop until EOF or a short idle timeout.
 local function rd(h)
-  if h.finishConnect then pcall(h.finishConnect) end
   local t={}
   local k=0
-  while k<100 do
+  while k<200 do
     local c=h.read(4096)
     if c==nil then break end
     if c~=""then t[#t+1]=c k=0 else k=k+1 computer.pullSignal(.1) end

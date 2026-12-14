@@ -78,24 +78,22 @@ D.pwd=function()W(P.."\n")end
 D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W("no dir\n")end end
 D.ls=function(a)T(A(a))end
 D.cat=function(a)local d=R(A(a))if d then W(d)else W("no file\n")end end
-D.echo=function(a)
-local t,f=a:match("(.-)%s*>%s*(%S+)$")
-if not t then W(a.."\n")return end
-V(A(f),t.."\n")
-end
+D.echo=function(a)W(a.."\n")end
 D.mkdir=function(a)K(fs.makeDirectory(A(a)))end
 D.rm=function(a)K(fs.remove(A(a)))end
 D.install=function(a)
-local i=fd("internet")if not i then W("no web\n")return end
+local i=fd("internet")if not i then W"no net\n"return end
 local b=a~=""and a or"https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"
-local h=i.request(b.."net.lua")if not h then return end
-pcall(h.finishConnect)
-local d=h.read()or""h.close()
-if d==""then return end
-fs.makeDirectory("/toolkits")
-if V("/toolkits/net.lua",d)then pcall(lf,"/toolkits/net.lua")if installall then installall(a)end end
+W"dl\n"
+local h,e=i.request(b.."net.lua")if not h then W(tostring(e).."\n")return end
+local d=""local k=0
+while k<200 do local c=h.read(4096)if c==nil then break end if c~=""then d=d..c k=0 else k=k+1 computer.pullSignal(.1)end end
+h.close()
+local f,er=load(d,"=net")
+if not f then W(tostring(er).."\n")return end
+pcall(f)
+if installall then installall(a)else W"no installer\n"end
 end
-D.reboot=function()computer.shutdown(1)end
 D.shutdown=function()computer.shutdown()end
 pcall(function()for _,f in pairs(fs.list("/toolkits"))do if f:match"%.lua$"then pcall(lf,"/toolkits/"..f)end end end)
 pcall(lf,"/boot.lua")
