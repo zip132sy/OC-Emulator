@@ -1,6 +1,7 @@
 -- sys.lua - standard system utilities for MiniOS (disk toolkit)
 -- Install: copy to /toolkits/sys.lua. Adds: clear, df, label, touch,
--- head, tail, grep, wc, find, sort, uname, which, uptime, free, date, sleep, calc, seq.
+-- head, tail, grep, wc, find, sort, uname, which, uptime, free, date, sleep, calc, seq,
+-- more, basename, dirname.
 local function lines(d)
   local t={}
   if d==""then return t end
@@ -190,4 +191,50 @@ D.seq=function(a)
   if y==x then x=1 end
   local step=x<=y and 1 or -1
   for i=x,y,step do W(i.."\n")end
+end
+
+-- more file - page through a file (space/enter next, q quit)
+D.more=function(a)
+  local d=R(A(a))
+  if d==nil then W"nf\n"return end
+  local t=lines(d)
+  local ok,_,h=pcall(function()
+    local g=fd("gpu")
+    return g.getResolution()
+  end)
+  local rows=ok and tonumber(h)and math.max(5,h-2)or 22
+  local i=1
+  while i<=#t do
+    for j=i,math.min(#t,i+rows-1)do W(t[j].."\n")end
+    i=i+rows
+    if i<=#t then
+      W"-- more --"
+      while true do
+        local ev,_,c,k=computer.pullSignal()
+        if ev=="key_down"then
+          if k==28 or c==32 or c==13 then break end
+          if c==113 or c==3 then W"\n"return end
+        end
+      end
+      W"\n"
+    end
+  end
+end
+
+-- basename path
+D.basename=function(a)
+  local b=a:match("^(.-)/*$")
+  if not b or b==""then W"/\n"return end
+  b=b:match("([^/]+)$")
+  W((b or"/").."\n")
+end
+
+-- dirname path
+D.dirname=function(a)
+  local p=a:gsub("/+$","")
+  if p==""then W"/\n"return end
+  local d=p:match("^(.*)/[^/]+$")
+  if d==nil then W".\n"
+  elseif d==""then W"/\n"
+  else W(d.."\n")end
 end

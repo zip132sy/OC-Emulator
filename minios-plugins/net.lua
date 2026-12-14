@@ -1,6 +1,6 @@
 -- net.lua - networking toolkit for MiniOS (disk toolkit)
 -- Install: copy to /toolkits/net.lua.
--- Commands: dev, net, open, close, ports, send, broadcast, recv,
+-- Commands: dev, net, open, close, ports, ping, send, broadcast, recv,
 --           wget, curl, post, put, b64, unb64.
 local C=component
 local mad=C.list("modem")()
@@ -72,6 +72,37 @@ D.ports=function()
   local ok,t=pcall(md.getOpenPorts)
   W(ok and table.concat(t," ")or"?" )
   W"\n"
+end
+
+-- ping host[:port] [-c n] - TCP connect probe (OC has no ICMP)
+D.ping=function(a)
+  if not it then W"nw\n"return end
+  local t={}
+  for x in a:gmatch("%S+")do t[#t+1]=x end
+  local n=3
+  if t[1]=="-c"then n=tonumber(t[2])or 3 table.remove(t,1) table.remove(t,1)end
+  local spec=t[1]
+  if not spec then W("ping host[:port] [-c n]\n")return end
+  local host,port=spec:match("^([^:]+):(%d+)$")
+  if not host then host=spec port=80 end
+  local upd=computer.uptime
+  local okn=0
+  for i=1,n do
+    local t0=upd and upd()or 0
+    local s,e=it.connect(host,port)
+    local good=false
+    if s then
+      local r,err
+      if s.finishConnect then r,err=s.finishConnect()else r=true end
+      good=r and true or false
+      if not good then e=err end
+      if s.close then s.close()end
+    end
+    local ms=math.floor(((upd and upd()or 0)-t0)*1000)
+    if good then okn=okn+1 W(i.." ok "..ms.."ms\n")
+    else W(i.." fail "..tostring(e or"err").."\n")end
+  end
+  W(okn.."/"..n.." ok\n")
 end
 
 D.send=function(a)
