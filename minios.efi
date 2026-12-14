@@ -7,7 +7,7 @@ local F,Q={["/"]=true},{}
 ram={}
 ram.list=function(p)
 local q=p=="/"and"/"or p.."/"local o={}
-for k in pairs(F)do if k:sub(1,#q)==q then local n=k:sub(#q+1)if not n:find"/"then o[#o+1]=n end end end
+for k in pairs(F)do local n=k:sub(#q+1)if k:sub(1,#q)==q and not n:find"/"then o[#o+1]=n end end
 return o
 end
 ram.isDirectory=function(p)return F[p]==true end
@@ -27,8 +27,8 @@ local x=Q[h]if not x then return end
 local d=F[x.p]or""if x.i>#d then return end
 local s=d:sub(x.i,x.i+(n or #d)-1)x.i=x.i+#s return s
 end
-ram.write=function(h,d)local x=Q[h]if not x then return false end F[x.p]=F[x.p]:sub(1,x.i-1)..d x.i=x.i+#d return true end
-ram.close=function(h)Q[h]=nil return true end
+ram.write=function(h,d)local x=Q[h]if not x then return end F[x.p]=F[x.p]:sub(1,x.i-1)..d x.i=x.i+#d return true end
+ram.close=function(h)Q[h]=nil return end
 ram.remove=function(p)
 if F[p]==nil then return false end
 local q=p.."/"for k in pairs(F)do if k==p or k:sub(1,#q)==q then F[k]=nil end end
@@ -67,7 +67,7 @@ end
 end
 end
 local function T(p)
-local o,t=pcall(fs.list,p)if not o or not t then W"no dir\n"return end
+local o,t=pcall(fs.list,p)if not(o and t)then W"no dir\n"return end
 local b=p=="/"and""or p for _,k in pairs(t)do W(k..(fs.isDirectory(b.."/"..k)and"/"or"").."\n")end
 end
 D={}
@@ -85,10 +85,9 @@ W"dl\n"
 local h,e=i.request(b.."net.lua")if not h then W(tostring(e).."\n")return end
 local o,s,er=pcall(h.finishConnect)
 if o and not s then W(tostring(er).."\n")return end
-local d=""
-for i=1,256 do local c=h.read(4096)if not c then break end d=d..c if c==""then computer.pullSignal(.1)end end
-if d==""then W(tostring(h.response()).."\n")return end
-h.close()
+local d=""local r
+for i=1,600 do local c,x=h.read(4096)if not c then r=x break end d=d..c if c==""then computer.pullSignal(.1)end end
+if d==""then W("r="..tostring(r).." s="..tostring(h.response()).."\n")return end
 local f,er=load(d)
 if not f then W(tostring(er).."\n")return end
 pcall(f)
@@ -99,6 +98,6 @@ pcall(function()for _,f in pairs(fs.list("/toolkits"))do if f:match"%.lua$"then 
 pcall(lf,"/boot.lua")
 L()W("MiniOS\n")D.help()
 while 1 do
-W(P.."# ")local c,a=I():match("^(%S*)%s*(.*)$")local f=D[c]
-if f then f(a)elseif c~=""then W("? "..c.."\n")end
+W(P..">")local c,a=I():match("^(%S*)%s*(.*)$")local f=D[c]
+if f then f(a)elseif c~=""then W("?"..c.."\n")end
 end
