@@ -1,6 +1,6 @@
 -- sys.lua - standard system utilities for MiniOS (disk toolkit)
 -- Install: copy to /toolkits/sys.lua. Adds: clear, df, label, touch,
--- head, tail, grep, wc, find, sort, uname, which, uptime, free, date, sleep, pwd.
+-- head, tail, grep, wc, find, sort, uname, which, uptime, free, date, sleep.
 local function lines(d)
   local t={}
   if d==""then return t end
@@ -15,8 +15,6 @@ local function lines(d)
 end
 
 D.clear=L
-
-D.pwd=function()W(P.."\n")end
 
 D.df=function()
   if fs.spaceUsed and fs.spaceTotal then

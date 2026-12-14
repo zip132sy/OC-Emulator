@@ -73,6 +73,7 @@ end
 D={}
 D.run=lf
 D.help=function()local t={}for k in pairs(D)do t[#t+1]=k end table.sort(t)W(table.concat(t," ").."\n")end
+D.pwd=function()W(P.."\n")end
 D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W"nd\n"end end
 D.ls=function(a)T(A(a))end
 D.cat=function(a)W(R(A(a))or"nf\n")end
