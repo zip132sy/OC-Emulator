@@ -68,7 +68,7 @@ D.close=function(a)
 end
 
 D.ports=function()
-  if not md then W("no modem\n")return end
+  if not md then W"nm\n"return end
   local ok,t=pcall(md.getOpenPorts)
   W(ok and table.concat(t," ")or"?" )
   W"\n"
@@ -101,7 +101,7 @@ D.recv=function(a)
       if x=="modem_message"then e=true s=sa l=po m=ms break end
     end
     if not e then
-      if i==1 then W("timeout\n")end
+      if i==1 then W"to\n"end
       break
     end
     W(s..":"..l.." "..tostring(m).."\n")
@@ -111,9 +111,9 @@ end
 
 D.wget=function(a)
   local u,f=a:match("(%S+)%s*(%S*)")
-  if not it then W("no web\n")return end
+  if not it then W"nw\n"return end
   local h,e=it.request(u)
-  if not h then W("err "..tostring(e).."\n")return end
+  if not h then W("er "..tostring(e).."\n")return end
   local d=rd(h)
   if f~=""then
     if V(A(f),d)then W("ok "..#d.."B\n")end
@@ -121,37 +121,37 @@ D.wget=function(a)
 end
 
 D.curl=function(a)
-  if not it then W("no web\n")return end
+  if not it then W"nw\n"return end
   local h,e=it.request(a)
-  if not h then W("err "..tostring(e).."\n")return end
+  if not h then W("er "..tostring(e).."\n")return end
   show(h)
 end
 
 D.post=function(a)
-  if not it then W("no web\n")return end
+  if not it then W"nw\n"return end
   local u,d=a:match("^(%S+)%s*(.*)$")
   local h,e=it.request(u,d)
-  if not h then W("err "..tostring(e).."\n")return end
+  if not h then W("er "..tostring(e).."\n")return end
   show(h)
 end
 
 D.put=function(a)
-  if not it then W("no web\n")return end
+  if not it then W"nw\n"return end
   local u,f=a:match("^(%S+)%s+(%S+)$")
   if not u then W("put url file\n")return end
   local d=R(A(f))
-  if d==nil then W("no file\n")return end
+  if d==nil then W"nf\n"return end
   local h,e=it.request(u,d)
-  if not h then W("err "..tostring(e).."\n")return end
+  if not h then W("er "..tostring(e).."\n")return end
   show(h)
 end
 
 D.b64=function(a)
-  if it and it.encodeBase64 then W(it.encodeBase64(a).."\n")else W("not supported\n")end
+  if it and it.encodeBase64 then W(it.encodeBase64(a).."\n")else W"ns\n"end
 end
 
 D.unb64=function(a)
-  if it and it.decodeBase64 then W(it.decodeBase64(a).."\n")else W("not supported\n")end
+  if it and it.decodeBase64 then W(it.decodeBase64(a).."\n")else W"ns\n"end
 end
 
 -- Download every toolkit into /toolkits and load it immediately.
@@ -159,7 +159,7 @@ end
 -- install <base-url> -> custom mirror directory (must end with /)
 D.installall=nil
 function installall(a)
-  if not it then W("no web\n")return end
+  if not it then W"nw\n"return end
   local B={a~=""and a or"https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"}
   if a==""then B[2]="https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios-plugins/"end
   if not fs.isDirectory("/toolkits")then fs.makeDirectory("/toolkits")end
@@ -182,7 +182,7 @@ function installall(a)
       else W(n.." ro\n")end
     else W(n.." failed\n")end
   end
-  if saved>0 then W(saveVol()and"boot vol saved\n"or"boot vol ro\n")end
+  if saved>0 then W(saveVol()and"vol ok\n"or"vol ro\n")end
 end
 
 D.install=function(a)installall(a)end

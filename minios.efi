@@ -28,13 +28,13 @@ local d=F[x.p]or""if x.i>#d then return end
 local s=d:sub(x.i,x.i+(n or #d)-1)x.i=x.i+#s return s
 end
 ram.write=function(h,d)local x=Q[h]if not x then return end F[x.p]=F[x.p]:sub(1,x.i-1)..d x.i=x.i+#d return true end
-ram.close=function(h)Q[h]=nil return end
+ram.close=function(h)Q[h]=nil end
 ram.remove=function(p)
 if not F[p]then return end
 local q=p.."/"for k in pairs(F)do if k==p or k:sub(1,#q)==q then F[k]=nil end end
 return true
 end
-fs=C.proxy(C.invoke(C.list("eeprom")(),"getData")or"")or fd("filesystem")or ram
+fs=C.proxy(fd("eeprom").getData()or"")or fd("filesystem")or ram
 local w,h=g.getResolution()local x,y=1,1
 local function S()g.copy(1,2,w,h-1,0,-1)g.fill(1,h,w,1," ")end
 local function N()x=1 y=y+1 if y>h then S()y=h end end
@@ -48,7 +48,7 @@ local t={}while 1 do local c=fs.read(f,4096)if not c or c==""then break end t[#t
 fs.close(f)return table.concat(t)
 end
 function V(p,d)local f=fs.open(p,"w")if not f then return false end fs.write(f,d)fs.close(f)return true end
-function lf(p)local d=R(A(p))if d then local f=load(d,"="..p)if f then return f()end end end
+function lf(p)local d=R(A(p))if d then local f=load(d,p)if f then return f()end end end
 P="/"
 function A(p)
 p=p~=""and p or P
@@ -67,15 +67,15 @@ end
 end
 end
 local function T(p)
-local o,t=pcall(fs.list,p)if not(o and t)then W"no dir\n"return end
+local o,t=pcall(fs.list,p)if not(o and t)then W"nd\n"return end
 local b=p=="/"and""or p for _,k in pairs(t)do W(k..(fs.isDirectory(b.."/"..k)and"/"or"").."\n")end
 end
 D={}
 D.run=lf
 D.help=function()local t={}for k in pairs(D)do t[#t+1]=k end table.sort(t)W(table.concat(t," ").."\n")end
-D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W"no dir\n"end end
+D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W"nd\n"end end
 D.ls=function(a)T(A(a))end
-D.cat=function(a)local d=R(A(a))if d then W(d)else W"no file\n"end end
+D.cat=function(a)W(R(A(a))or"nf\n")end
 D.echo=function(a)local t,f=a:match("(.-)%s*>%s*(%S+)$")if t then V(A(f),t.."\n")else W(a.."\n")end end
 D.mkdir=function(a)if not fs.makeDirectory(A(a))then W"er\n"end end
 D.rm=function(a)if not fs.remove(A(a))then W"er\n"end end
@@ -83,19 +83,19 @@ D.install=function(a)
 local i=fd("internet")if not i then W"ne\n"return end
 local b=a~=""and a or"https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"
 W"dl\n"
-local h,e=i.request(b.."net.lua")if not h then W("req "..tostring(e).."\n")return end
+local h,e=i.request(b.."net.lua")if not h then W("rq "..tostring(e).."\n")return end
 local d,r=""
 for i=1,600 do local c,x=h.read(4096)if not c then r=x break end d=d..c if c==""then computer.pullSignal(.1)end end
 if d==""then W("to "..tostring(r or h.response()).."\n")return end
 local f=load(d)
-if not f then W"bad\n"return end
+if not f then W"bd\n"return end
 pcall(f)
-if installall then installall(a)end
+pcall(installall,a)
 end
 D.shutdown=function()computer.shutdown()end
 pcall(function()for _,f in pairs(fs.list("/toolkits"))do if f:match"%.lua$"then pcall(lf,"/toolkits/"..f)end end end)
 pcall(lf,"/boot.lua")
-L()W("MiniOS\n")D.help()
+L()W"MiniOS\n"D.help()
 while 1 do
 W(P..">")local c,a=I():match("^(%S*)%s*(.*)$")local f=D[c]
 if f then f(a)elseif c~=""then W("?"..c.."\n")end

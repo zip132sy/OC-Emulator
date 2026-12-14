@@ -20,12 +20,12 @@ D.mount=function(a)
   for x,t in component.list()do
     if t=="filesystem"and x:sub(1,#a)==a then v=component.proxy(x)ad=x n=(n or 0)+1 end
   end
-  if not v then W("no fs\n")return end
-  if n>1 then W("amb\n")return end
+  if not v then W"nf\n"return end
+  if n>1 then W"amb\n"return end
   fs=v P="/"
   -- Store the choice as the boot volume so the next boot reuses this device
   local ok,r=false,false
   local e=component.list("eeprom")()
   if e then ok,r=pcall(component.invoke,e,"setData",ad)end
-  W(ok and r~=false and"ok\n"or"ok (vol not saved)\n")
+  W(ok and r~=false and"ok\n"or"ok ns\n")
 end
