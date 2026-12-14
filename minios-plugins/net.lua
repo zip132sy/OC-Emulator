@@ -204,7 +204,7 @@ function installall(a)
   end
   if not fs.isDirectory("/toolkits")then fs.makeDirectory("/toolkits")end
   local saved=0
-  for _,n in ipairs{"net","repl","files","sys","nano","mount","text","sh"}do
+  for _,n in ipairs{"net","repl","files","sys","nano","mount","text","sh","pkg"}do
     local d
     for _,b in ipairs(B)do
       local u=(b:sub(-1)=="/"and b or b.."/")..n..".lua"

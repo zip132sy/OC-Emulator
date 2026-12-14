@@ -159,11 +159,22 @@ D.uptime=function()
 end
 
 D.free=function()
-  local ok,f=pcall(computer.freeMemory)
   local ot,t=pcall(computer.totalMemory)
-  if ok and ot then
-    W(math.floor((t-f)/1024).."K used / "..math.floor(t/1024).."K\n")
-  else W"nmi\n"end
+  if not ot then W"nmi\n"return end
+  local ok,f=pcall(computer.freeMemory)
+  local used
+  -- Real OC returns totalMemory/2 for freeMemory (a stub); fall back to the
+  -- Lua heap size there so the used figure is the actual memory in use.
+  if ok and f and f>0 and f*2~=t then
+    used=t-f
+  else
+    local og,g=pcall(collectgarbage,"count")
+    if og and g then used=math.floor(g*1024)end
+  end
+  if not used then W"nmi\n"return end
+  if used<0 then used=0 end
+  if t>0 and used>t then used=t end
+  W(math.floor(used/1024).."K used / "..math.floor(t/1024).."K\n")
 end
 
 D.date=function()
