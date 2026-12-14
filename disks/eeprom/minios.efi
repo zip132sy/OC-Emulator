@@ -92,6 +92,7 @@ if not f then W"bd\n"return end
 pcall(f)
 pcall(installall,a)
 end
+D.reboot=function()computer.shutdown(1)end
 D.shutdown=function()computer.shutdown()end
 pcall(function()for _,f in pairs(fs.list("/toolkits"))do if f:match"%.lua$"then pcall(lf,"/toolkits/"..f)end end end)
 pcall(lf,"/boot.lua")
