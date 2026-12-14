@@ -141,13 +141,18 @@ D.recv=function(a)
 end
 
 D.wget=function(a)
-  local u,f=a:match("(%S+)%s*(%S*)")
+  a=a:match("^%s*(.-)%s*$")
+  for _=1,2 do
+    if a:sub(1,3)=="-f "then a=a:sub(4)end
+  end
+  local u,f=a:match("^(%S+)%s*(%S*)$")
+  if not u then W("wget [-f] url [file]\n")return end
   if not it then W"nw\n"return end
   local h,e=it.request(u)
   if not h then W("er "..tostring(e).."\n")return end
   local d=rd(h)
   if f~=""then
-    if V(A(f),d)then W("ok "..#d.."B\n")end
+    if V(A(f),d)then W("ok "..#d.."B\n")else W"er\n"end
   else W(d:sub(1,2048))end
 end
 
@@ -243,7 +248,7 @@ D.update=function(a)
   if not(ee and ee.set)then W"ne\n"return end
   local ok,r,m=pcall(ee.set,core)
   if not ok or r==false then W("fl er "..tostring(ok and m or r).."\n")return end
-  V("/minios.efi",core)
+  V("/minios.lua",core)
   W"core ok\n"
   installall(a)
   W"reboot\n"
