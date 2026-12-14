@@ -2,11 +2,12 @@
 -- Install: copy to /toolkits/mount.lua. Adds: mount, plus drive letters.
 -- The letter layer lives here instead of the 4KB core: R: is always RAM and
 -- the boot volume becomes C: (or the letter that already points at it).
---   mount                  list letters and volumes
+--   mount                  list letters and volumes (* = current)
 --   mount C | mount R      switch to a letter (R = RAM)
 --   mount <addr-prefix>    switch to that disk, binding a free letter if needed
 --   mount D <prefix|ram|C> bind letter D to a volume and switch to it
 --   mount D -              drop the binding of letter D
+--   cd / cd -              drive root / previous directory (may change drive)
 -- Bindings are saved to /toolkits/letters so the next boot keeps them.
 
 local HOME = fs
@@ -119,11 +120,29 @@ function A(p)
   return "/" .. table.concat(t, "/")
 end
 
+local PREV
 D.cd = function(a)
-  local p = A(a)
+  local t = (a or ""):match("^%s*(%S*)") or ""
+  local of, op = fs, P
+  if t == "-" then
+    if not PREV then W"nd\n"return end
+    fs, P = PREV.fs, PREV.P
+    PREV = { fs = of, P = op }
+    W(P .. "\n")
+    return
+  end
+  if t == "" then
+    local d = P:match("^%a:") or "R:"
+    if d ~= op then PREV = { fs = of, P = op } end
+    P = d
+    return
+  end
+  local p = A(t)
   if fs.isDirectory(p) then
     local d = P:match("^%a:") or "R:"
-    P = d .. (p == "/" and "" or p)
+    local np = d .. (p == "/" and "" or p)
+    if np ~= op or of ~= fs then PREV = { fs = of, P = op } end
+    P = np
   else
     W"nd\n"
   end
@@ -157,7 +176,7 @@ D.mount = function(a)
           local ok, r = pcall(v.getLabel)
           if ok and r then lab = tostring(r) end
         end
-        W(l .. ": " .. tostring(ADR[l] or "?") .. " " .. lab .. "\n")
+        W((P:sub(1, 2) == l .. ":" and "*" or " ") .. l .. ": " .. tostring(ADR[l] or "?") .. " " .. lab .. "\n")
       end
     end
     return

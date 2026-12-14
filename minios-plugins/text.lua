@@ -39,29 +39,55 @@ D.sed=function(a)
   else W(res)end
 end
 
--- cut N file - print the N-th whitespace separated field of every line
+-- cut [-d c] N file - print the N-th field of every line (whitespace or c)
 D.cut=function(a)
-  local n,f=a:match("^(%d+)%s+(%S+)$")
-  local d=n and R(A(f))
-  if not d then W("cut N file\n")return end
+  local t={}
+  for x in a:gmatch("%S+")do t[#t+1]=x end
+  local dl
+  if t[1]=="-d"then dl=t[2] table.remove(t,1) table.remove(t,1)
+  elseif t[1]and t[1]:sub(1,2)=="-d"then dl=t[1]:sub(3) table.remove(t,1)end
+  local n,f=t[1],t[2]
+  local d=n and f and R(A(f))
+  if not d then W("cut [-d c] N file\n")return end
   n=tonumber(n)
   for _,l in ipairs(lines(d))do
-    local i=0
-    for w in l:gmatch("%S+")do
-      i=i+1
-      if i==n then W(w.."\n")break end
+    if dl then
+      local i,p=0,1
+      while true do
+        local j=l:find(dl,p,true)
+        local seg=j and l:sub(p,j-1)or l:sub(p)
+        i=i+1
+        if i==n then W(seg.."\n")break end
+        if not j then break end
+        p=j+#dl
+      end
+    else
+      local i=0
+      for w in l:gmatch("%S+")do
+        i=i+1
+        if i==n then W(w.."\n")break end
+      end
     end
   end
 end
 
--- uniq file - drop consecutive duplicate lines
+-- uniq [-c] file - drop consecutive duplicate lines
 D.uniq=function(a)
-  local d=R(A(a))
-  if d==nil then W"nf\n"return end
-  local last
+  local t={}
+  for x in a:gmatch("%S+")do t[#t+1]=x end
+  local cnt=false
+  if t[1]=="-c"then cnt=true table.remove(t,1)end
+  local d=t[1]and R(A(t[1]))
+  if d==nil then W("uniq [-c] file\n")return end
+  local last,n
   for _,l in ipairs(lines(d))do
-    if l~=last then W(l.."\n")last=l end
+    if l==last then n=n+1
+    else
+      if last~=nil then W((cnt and n.." "or"")..last.."\n")end
+      last=l n=1
+    end
   end
+  if last~=nil then W((cnt and n.." "or"")..last.."\n")end
 end
 
 -- diff a b - line by line comparison

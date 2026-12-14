@@ -14,7 +14,7 @@ local function lines(d)
   return t
 end
 
-D.clear=L
+D.clear=function()L()end
 
 D.df=function()
   if fs.spaceUsed and fs.spaceTotal then
@@ -56,14 +56,26 @@ D.tail=function(a)
   for i=math.max(1,#t-n+1),#t do W(t[i].."\n")end
 end
 
+-- grep [-niv] pattern file
 D.grep=function(a)
-  local q,f=a:match("^(%S+)%s+(%S+)$")
-  if not q then W("grep pattern file\n")return end
+  local t,fl={},""
+  for w in a:gmatch("%S+")do t[#t+1]=w end
+  if t[1]and t[1]:sub(1,1)=="-"then fl=t[1] table.remove(t,1)end
+  local q,f=t[1],t[2]
+  if not(q and f)then W("grep [-niv] pat file\n")return end
   local d=R(A(f))
   if d==nil then W"nf\n"return end
+  local ig,inv,num=fl:find("i"),fl:find("v"),fl:find("n")
+  local needle=ig and q:lower()or q
   local hit=false
-  for _,l in ipairs(lines(d))do
-    if l:find(q,1,true)then W(l.."\n")hit=true end
+  for i,l in ipairs(lines(d))do
+    local hay=ig and l:lower()or l
+    local m=hay:find(needle,1,true)~=nil
+    if inv then m=not m end
+    if m then
+      hit=true
+      W((num and(i..":")or"")..l.."\n")
+    end
   end
   if not hit then W"nm\n"end
 end
@@ -79,12 +91,28 @@ D.wc=function(a)
   W(#t.." "..words.." "..#d.."\n")
 end
 
+-- sort [-rn] file
 D.sort=function(a)
-  local d=R(A(a))
-  if d==nil then W("sort file\n")return end
-  local t=lines(d)
-  table.sort(t)
-  for _,l in ipairs(t)do W(l.."\n")end
+  local t,fl={},""
+  for w in a:gmatch("%S+")do t[#t+1]=w end
+  if t[1]and t[1]:sub(1,1)=="-"then fl=t[1] table.remove(t,1)end
+  local d=t[1]and R(A(t[1]))
+  if d==nil then W("sort [-rn] file\n")return end
+  local ls=lines(d)
+  if fl:find("n")then
+    table.sort(ls,function(x,y)
+      local nx,ny=tonumber(x)or 0,tonumber(y)or 0
+      if nx==ny then return x<y end
+      return nx<ny
+    end)
+  else
+    table.sort(ls)
+  end
+  if fl:find("r")then
+    local i,j=1,#ls
+    while i<j do ls[i],ls[j]=ls[j],ls[i] i=i+1 j=j-1 end
+  end
+  for _,l in ipairs(ls)do W(l.."\n")end
 end
 
 D.find=function(a)
