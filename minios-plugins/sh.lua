@@ -19,7 +19,8 @@ local function nl()
   if cy > h then scroll() cy = h end
 end
 
-W = function(s)
+local CAP
+local sw = function(s)
   for i = 1, u.len(s) do
     local c = u.sub(s, i, i)
     if c == "\n" then
@@ -30,6 +31,11 @@ W = function(s)
       cx = cx + 1
     end
   end
+end
+
+-- W is a dispatcher so pipelines/redirections can capture command output
+W = function(s)
+  if CAP then CAP[#CAP + 1] = s else sw(s) end
 end
 
 L = function()
@@ -269,6 +275,90 @@ D.source = function(a)
   local p = a:match("^%s*(%S+)")
   if not p then W("source file\n")return end
   lf(p)
+end
+
+-- Pipes, redirections and ; chaining -----------------------------------
+-- SIN holds the text produced by the previous pipeline stage; commands that
+-- take a file argument fall back to SIN when the argument is missing or "-".
+SIN = nil
+
+local ocat = D.cat
+D.cat = function(a)
+  if a == "" and SIN then
+    W(SIN)
+    return
+  end
+  ocat(a)
+end
+
+local function stageRun(seg, sin, cap)
+  local c, a = seg:match("^(%S*)%s*(.*)$")
+  local f = D[c]
+  local old = SIN
+  SIN = sin
+  if cap then CAP = {} end
+  if f then
+    local ok, err = pcall(f, a)
+    if not ok then W(tostring(err) .. "\n") end
+  elseif c ~= "" then
+    W("?" .. c .. "\n")
+  end
+  SIN = old
+  if cap then
+    local o = table.concat(CAP)
+    CAP = nil
+    return o
+  end
+end
+
+local function runPart(line)
+  local part = line:match("^%s*(.-)%s*$")
+  if part == "" then return end
+  local outFile, app, inFile
+  local a1, f1 = part:match("^(.-)%s*>>%s*(%S+)$")
+  if a1 then
+    part, outFile, app = a1, f1, true
+  else
+    local a2, f2 = part:match("^(.-)%s*>%s*(%S+)$")
+    if a2 then part, outFile = a2, f2 end
+  end
+  local b1, i1 = part:match("^(.-)%s*<%s*(%S+)$")
+  if b1 then part, inFile = b1, i1 end
+  part = part:match("^%s*(.-)%s*$")
+  local stages = {}
+  for seg in (part .. "|"):gmatch("(.-)|") do
+    local x = seg:match("^%s*(.-)%s*$")
+    if x ~= "" then stages[#stages + 1] = x end
+  end
+  if #stages == 0 then return end
+  local sin
+  if inFile then
+    local d = R(A(inFile))
+    if d == nil then W"nf\n"return end
+    sin = d
+  end
+  if #stages == 1 and not outFile then
+    stageRun(stages[1], sin, false)
+    return
+  end
+  local out
+  for i = 1, #stages do
+    out = stageRun(stages[i], sin, true)
+    sin = out
+  end
+  if outFile then
+    local p = A(outFile)
+    if app then out = (R(p) or "") .. out end
+    if not V(p, out) then W"er\n" end
+  else
+    W(out)
+  end
+end
+
+X = function(line)
+  for part in (line .. ";"):gmatch("(.-);") do
+    runPart(part)
+  end
 end
 
 -- Align with the screen cursor: the core keeps its cursor in locals, so start

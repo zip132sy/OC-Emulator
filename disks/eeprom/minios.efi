@@ -99,6 +99,6 @@ pcall(function()for _,f in pairs(fs.list("/toolkits"))do if f:match"%.lua$"then 
 pcall(lf,"/boot.lua")
 L()W"MiniOS\n"D.help()
 while 1 do
-W(P..">")local c,a=I():match("^(%S*)%s*(.*)$")local f=D[c]
-if f then f(a)elseif c~=""then W("?"..c.."\n")end
+W(P..">")local l=I()local c,a=l:match("^(%S*)%s*(.*)$")local f=D[c]
+if X then X(l)elseif f then f(a)elseif c~=""then W("?"..c.."\n")end
 end

@@ -36,34 +36,48 @@ D.touch=function(a)
   if R(p)==nil then V(p,"")end
 end
 
+-- text for a file argument; "-" or a missing argument reads the pipe input
+local function inp(f)
+  if SIN and (f == nil or f == "-") then return SIN end
+  return f and R(A(f)) or nil
+end
+
 D.head=function(a)
-  local f,n=a:match("^(%S+)%s*(%d*)$")
-  if not f then W("head file [n]\n")return end
-  local d=R(A(f))
-  if d==nil then W"nf\n"return end
-  n=tonumber(n)or 10
+  local d,n
+  if SIN and a:match("^%s*%d*%s*$")then
+    d=SIN n=tonumber(a:match("%d+"))or 10
+  else
+    local f,k=a:match("^(%S+)%s*(%d*)$")
+    if not f then W("head file [n]\n")return end
+    d=R(A(f)) n=tonumber(k)or 10
+    if d==nil then W"nf\n"return end
+  end
   local t=lines(d)
   for i=1,math.min(n,#t)do W(t[i].."\n")end
 end
 
 D.tail=function(a)
-  local f,n=a:match("^(%S+)%s*(%d*)$")
-  if not f then W("tail file [n]\n")return end
-  local d=R(A(f))
-  if d==nil then W"nf\n"return end
-  n=tonumber(n)or 10
+  local d,n
+  if SIN and a:match("^%s*%d*%s*$")then
+    d=SIN n=tonumber(a:match("%d+"))or 10
+  else
+    local f,k=a:match("^(%S+)%s*(%d*)$")
+    if not f then W("tail file [n]\n")return end
+    d=R(A(f)) n=tonumber(k)or 10
+    if d==nil then W"nf\n"return end
+  end
   local t=lines(d)
   for i=math.max(1,#t-n+1),#t do W(t[i].."\n")end
 end
 
--- grep [-niv] pattern file
+-- grep [-niv] pattern [file]
 D.grep=function(a)
   local t,fl={},""
   for w in a:gmatch("%S+")do t[#t+1]=w end
   if t[1]and t[1]:sub(1,1)=="-"then fl=t[1] table.remove(t,1)end
   local q,f=t[1],t[2]
-  if not(q and f)then W("grep [-niv] pat file\n")return end
-  local d=R(A(f))
+  if not q or(not f and not SIN)then W("grep [-niv] pat file\n")return end
+  local d=inp(f)
   if d==nil then W"nf\n"return end
   local ig,inv,num=fl:find("i"),fl:find("v"),fl:find("n")
   local needle=ig and q:lower()or q
@@ -81,7 +95,9 @@ D.grep=function(a)
 end
 
 D.wc=function(a)
-  local d=R(A(a))
+  local f=a:match("^%s*(%S*)%s*$")
+  if f==""then f=nil end
+  local d=inp(f)
   if d==nil then W("wc file\n")return end
   local t=lines(d)
   local words=0
@@ -96,7 +112,7 @@ D.sort=function(a)
   local t,fl={},""
   for w in a:gmatch("%S+")do t[#t+1]=w end
   if t[1]and t[1]:sub(1,1)=="-"then fl=t[1] table.remove(t,1)end
-  local d=t[1]and R(A(t[1]))
+  local d=inp(t[1])
   if d==nil then W("sort [-rn] file\n")return end
   local ls=lines(d)
   if fl:find("n")then

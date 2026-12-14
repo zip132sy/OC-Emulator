@@ -13,14 +13,22 @@ local function lines(d)
   return t
 end
 
--- sed s/old/new/ file   print result
--- sed -i s/old/new/ file  edit the file in place
+-- text for a file argument; "-" or a missing argument reads the pipe input
+local function inp(f)
+  if SIN and (f == nil or f == "-") then return SIN end
+  return f and R(A(f)) or nil
+end
+
+-- sed s/old/new/ [file]    print result (file optional when piping)
+-- sed -i s/old/new/ file   edit the file in place
 D.sed=function(a)
   local edit=false
   if a:sub(1,3)=="-i "then edit=true a=a:sub(4)end
-  local pat,rep,f=a:match("^s/(.-)/(.-)/%s+(%S+)$")
-  if not pat or pat==""then W("sed [-i] s/a/b/ file\n")return end
-  local d=R(A(f))
+  local pat,rep,f=a:match("^s/(.-)/(.-)/%s*(%S*)$")
+  if not pat or pat==""or(edit and(f==nil or f==""))then W("sed [-i] s/a/b/ [file]\n")return end
+  local g=f
+  if g==""then g=nil end
+  local d=inp(g)
   if d==nil then W"nf\n"return end
   local out={}
   for _,l in ipairs(lines(d))do
@@ -39,7 +47,7 @@ D.sed=function(a)
   else W(res)end
 end
 
--- cut [-d c] N file - print the N-th field of every line (whitespace or c)
+-- cut [-d c] N [file] - print the N-th field of every line (whitespace or c)
 D.cut=function(a)
   local t={}
   for x in a:gmatch("%S+")do t[#t+1]=x end
@@ -47,7 +55,7 @@ D.cut=function(a)
   if t[1]=="-d"then dl=t[2] table.remove(t,1) table.remove(t,1)
   elseif t[1]and t[1]:sub(1,2)=="-d"then dl=t[1]:sub(3) table.remove(t,1)end
   local n,f=t[1],t[2]
-  local d=n and f and R(A(f))
+  local d=n and inp(f)
   if not d then W("cut [-d c] N file\n")return end
   n=tonumber(n)
   for _,l in ipairs(lines(d))do
@@ -71,13 +79,13 @@ D.cut=function(a)
   end
 end
 
--- uniq [-c] file - drop consecutive duplicate lines
+-- uniq [-c] [file] - drop consecutive duplicate lines
 D.uniq=function(a)
   local t={}
   for x in a:gmatch("%S+")do t[#t+1]=x end
   local cnt=false
   if t[1]=="-c"then cnt=true table.remove(t,1)end
-  local d=t[1]and R(A(t[1]))
+  local d=inp(t[1])
   if d==nil then W("uniq [-c] file\n")return end
   local last,n
   for _,l in ipairs(lines(d))do
