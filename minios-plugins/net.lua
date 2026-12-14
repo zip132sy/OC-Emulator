@@ -1,7 +1,7 @@
 -- net.lua - networking toolkit for MiniOS (disk toolkit)
 -- Install: copy to /toolkits/net.lua.
 -- Commands: dev, net, open, close, ports, ping, send, broadcast, recv,
---           wget, curl, post, put, b64, unb64.
+--           wget, curl, post, put, b64, unb64, install, update.
 local C=component
 local mad=C.list("modem")()
 local md=mad and C.proxy(mad)or nil
@@ -221,4 +221,32 @@ function installall(a)
 end
 
 D.install=function(a)installall(a)end
+
+-- update [base-url] - one-key update: fetch the MiniOS core, flash the EEPROM,
+-- refresh every toolkit and reboot so the new core takes effect.
+D.update=function(a)
+  if not it then W"nw\n"return end
+  local base=a~=""and(a:sub(-1)=="/"and a or a.."/")or"https://m.zip132sy.asia/"
+  local U={base.."minios.efi","https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios.efi","https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios.efi"}
+  local core
+  for _,u in ipairs(U)do
+    local h=it.request(u)
+    if h then
+      local x=rd(h)
+      if x~=""and x:sub(1,8)=="--MiniOS"then core=x break end
+    end
+  end
+  if not core then W"up nf\n"return end
+  if #core>4096 then W"up big\n"return end
+  local ea=C.list("eeprom")()
+  local ee=ea and C.proxy(ea)
+  if not(ee and ee.set)then W"ne\n"return end
+  local ok,r,m=pcall(ee.set,core)
+  if not ok or r==false then W("fl er "..tostring(ok and m or r).."\n")return end
+  V("/minios.efi",core)
+  W"core ok\n"
+  installall(a)
+  W"reboot\n"
+  computer.shutdown(1)
+end
 

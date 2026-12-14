@@ -291,29 +291,44 @@ D.cat = function(a)
   ocat(a)
 end
 
+local ERRT = { nf = 1, nd = 1, er = 1, nm = 1, nw = 1, ns = 1, ntf = 1, amb = 1, dir = 1, em = 1, big = 1 }
+
+local function failed(out, ok)
+  if not ok then return true end
+  local s = (out or ""):gsub("%s+$", "")
+  if s == "" then return false end
+  if s:sub(1, 1) == "?" then return true end
+  return ERRT[s] ~= nil
+end
+
 local function stageRun(seg, sin, cap)
   local c, a = seg:match("^(%S*)%s*(.*)$")
   local f = D[c]
   local old = SIN
   SIN = sin
   if cap then CAP = {} end
+  local ok = false
   if f then
-    local ok, err = pcall(f, a)
-    if not ok then W(tostring(err) .. "\n") end
+    local p, err = pcall(f, a)
+    ok = p
+    if not p then W(tostring(err) .. "\n") end
   elseif c ~= "" then
     W("?" .. c .. "\n")
+  else
+    ok = true
   end
   SIN = old
   if cap then
     local o = table.concat(CAP)
     CAP = nil
-    return o
+    return o, ok
   end
+  return nil, ok
 end
 
-local function runPart(line)
-  local part = line:match("^%s*(.-)%s*$")
-  if part == "" then return end
+local function runSeg(seg, capAll)
+  local part = seg:match("^%s*(.-)%s*$")
+  if part == "" then return true end
   local outFile, app, inFile
   local a1, f1 = part:match("^(.-)%s*>>%s*(%S+)$")
   if a1 then
@@ -326,32 +341,67 @@ local function runPart(line)
   if b1 then part, inFile = b1, i1 end
   part = part:match("^%s*(.-)%s*$")
   local stages = {}
-  for seg in (part .. "|"):gmatch("(.-)|") do
-    local x = seg:match("^%s*(.-)%s*$")
+  for s in (part .. "|"):gmatch("(.-)|") do
+    local x = s:match("^%s*(.-)%s*$")
     if x ~= "" then stages[#stages + 1] = x end
   end
-  if #stages == 0 then return end
+  if #stages == 0 then return true end
   local sin
   if inFile then
     local d = R(A(inFile))
-    if d == nil then W"nf\n"return end
+    if d == nil then W"nf\n"return false end
     sin = d
   end
-  if #stages == 1 and not outFile then
-    stageRun(stages[1], sin, false)
-    return
+  if not capAll and #stages == 1 and not outFile then
+    local _, ok = stageRun(stages[1], sin, false)
+    return ok
   end
-  local out
+  local out, ok
   for i = 1, #stages do
-    out = stageRun(stages[i], sin, true)
-    sin = out
+    local o
+    o, ok = stageRun(stages[i], sin, true)
+    out = o
+    sin = o
   end
   if outFile then
     local p = A(outFile)
     if app then out = (R(p) or "") .. out end
-    if not V(p, out) then W"er\n" end
+    if not V(p, out) then W"er\n"return false end
   else
     W(out)
+  end
+  return not failed(out, ok)
+end
+
+local function runPart(line)
+  local rest = line:match("^%s*(.-)%s*$")
+  if rest == "" then return end
+  local segs, ops = {}, {}
+  while true do
+    local a = rest:find("&&", 1, true)
+    local b = rest:find("||", 1, true)
+    local pos, op
+    if a and (not b or a < b) then
+      pos, op = a, "&&"
+    elseif b then
+      pos, op = b, "||"
+    else
+      break
+    end
+    segs[#segs + 1] = rest:sub(1, pos - 1)
+    ops[#ops + 1] = op
+    rest = rest:sub(pos + 2)
+  end
+  segs[#segs + 1] = rest
+  local chained = #ops > 0
+  local ok = true
+  for i = 1, #segs do
+    local run = true
+    if i > 1 then
+      if ops[i - 1] == "&&" and not ok then run = false end
+      if ops[i - 1] == "||" and ok then run = false end
+    end
+    if run then ok = runSeg(segs[i], chained) end
   end
 end
 

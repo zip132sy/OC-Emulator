@@ -1,7 +1,7 @@
 -- sys.lua - standard system utilities for MiniOS (disk toolkit)
 -- Install: copy to /toolkits/sys.lua. Adds: clear, df, label, touch,
 -- head, tail, grep, wc, find, sort, uname, which, uptime, free, date, sleep, calc, seq,
--- more, basename, dirname.
+-- more, basename, dirname, flash.
 local function lines(d)
   local t={}
   if d==""then return t end
@@ -237,4 +237,34 @@ D.dirname=function(a)
   if d==nil then W".\n"
   elseif d==""then W"/\n"
   else W(d.."\n")end
+end
+
+-- flash [file] - show EEPROM info, or write a file into the EEPROM
+D.flash=function(a)
+  local ea=component.list("eeprom")()
+  local e=ea and component.proxy(ea)
+  if not e then W"ne\n"return end
+  local f=a:match("^%s*(%S+)")
+  if not f then
+    local code=""
+    if e.get then
+      local ok,x=pcall(e.get)
+      if ok and x then code=x end
+    end
+    local lab="eeprom"
+    if e.getLabel then
+      local ok,x=pcall(e.getLabel)
+      if ok and x then lab=tostring(x) end
+    end
+    W(lab.." "..#code.."B\n")
+    return
+  end
+  local d=R(A(f))
+  if d==nil then W"nf\n"return end
+  if d==""then W"em\n"return end
+  if #d>4096 then W"big\n"return end
+  if not e.set then W"ns\n"return end
+  local ok,r,m=pcall(e.set,d)
+  if ok and r~=false then W"ok\n"
+  else W("er "..tostring(ok and m or r).."\n")end
 end
