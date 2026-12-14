@@ -3,6 +3,7 @@
 -- Packages come from the minios-packages repository (index.lua + pkgs/*.lua)
 -- and are installed into /packages, where they load automatically at boot.
 --   pkg                     list available packages (* installed, ^ update)
+--   pkg search <word...>    search package names and descriptions
 --   pkg info <name>         details, dependencies and installed version
 --   pkg install <name...>   install packages plus missing dependencies
 --   pkg remove <name...>    delete installed package files
@@ -93,6 +94,70 @@ local function verCmp(a,b)
   return a<b
 end
 
+local function editDist(a,b)
+  a,b=a:lower(),b:lower()
+  local n,m=#a,#b
+  if n==0 then return m end
+  if m==0 then return n end
+  local prev={}
+  for j=0,m do prev[j]=j end
+  for i=1,n do
+    local cur={[0]=i}
+    local ai=a:byte(i)
+    for j=1,m do
+      local cost=ai==b:byte(j)and 0 or 1
+      local d=prev[j]+1
+      local ins=cur[j-1]+1
+      local sub=prev[j-1]+cost
+      if ins<d then d=ins end
+      if sub<d then d=sub end
+      cur[j]=d
+    end
+    prev=cur
+  end
+  return prev[m]
+end
+
+local function suggest(name,idx)
+  local low=tostring(name):lower()
+  local best,bd=nil,99
+  for n in pairs(idx)do
+    local d=editDist(low,n)
+    if d<bd or (d==bd and (not best or n<best))then
+      bd=d best=n
+    end
+  end
+  if best and (bd<=2 or (#low>=3 and best:lower():find(low,1,true)))then
+    return best
+  end
+end
+
+local function searchList(idx,terms)
+  local res={}
+  for n,e in pairs(idx)do
+    local hay=(n.." "..tostring(e.desc or"")):lower()
+    local ok=true
+    for _,q in ipairs(terms)do
+      if not hay:find(q,1,true)then ok=false break end
+    end
+    if ok then
+      local nl=n:lower()
+      local score=3
+      for _,q in ipairs(terms)do
+        if nl==q then score=0
+        elseif nl:sub(1,#q)==q then score=math.min(score,1)
+        elseif nl:find(q,1,true)then score=math.min(score,2)end
+      end
+      res[#res+1]={n=n,score=score}
+    end
+  end
+  table.sort(res,function(a,b)
+    if a.score~=b.score then return a.score<b.score end
+    return a.n<b.n
+  end)
+  return res
+end
+
 local function installed(n)
   return R("/packages/"..n..".lua")~=nil
 end
@@ -125,6 +190,14 @@ local function outdated(n,e)
   if not cur then return true,"?",new end
   if verCmp(cur,new)then return true,cur,new end
   return false
+end
+
+local function showPkg(n,e)
+  local mark=""
+  if installed(n)then
+    mark=outdated(n,e)and" *^"or" *"
+  end
+  W(n.." "..tostring(e.ver or"").." "..tostring(e.desc or"")..mark.."\n")
 end
 
 local function writeVer(n,e)
@@ -198,7 +271,11 @@ local function doInstall(args)
   local order,mark,stack={},{},{}
   for _,n in ipairs(args)do
     local ok,err=resolve(n,idx,order,mark,stack)
-    if not ok then W("dep "..tostring(err).."\n")return end
+    if not ok then
+      local s=suggest(tostring(err),idx)
+      W("dep "..tostring(err)..(s and(" ("..s.."?)")or"").."\n")
+      return
+    end
   end
   local req={}
   for _,n in ipairs(args)do req[n]=true end
@@ -245,14 +322,24 @@ D.pkg=function(a)
       local text=n.." "..tostring(e.desc or"")
       if not pat or text:lower():find(pat,1,true)then
         hit=true
-        local mark=""
-        if installed(n)then
-          mark=outdated(n,e)and" *^"or" *"
-        end
-        W(n.." "..tostring(e.ver or"").." "..tostring(e.desc or"")..mark.."\n")
+        showPkg(n,e)
       end
     end
     if not hit then W"nm\n"end
+    return
+  end
+  if sub=="search"or sub=="find"then
+    local idx=index()
+    if not idx then
+      if it then W"nf\n"else W"nw\n"end
+      return
+    end
+    local terms={}
+    for w in rest:gmatch("%S+")do terms[#terms+1]=w:lower() end
+    if #terms==0 then W("pkg search word...\n")return end
+    local res=searchList(idx,terms)
+    if #res==0 then W"nm\n"return end
+    for _,r in ipairs(res)do showPkg(r.n,idx[r.n])end
     return
   end
   if sub=="installed"then
@@ -355,7 +442,7 @@ D.pkg=function(a)
     end
     return
   end
-  W"pkg [list|installed|outdated|info|install|upgrade|remove|update]\n"
+  W"pkg [list|search|installed|outdated|info|install|upgrade|remove|update]\n"
 end
 
 -- load already installed packages at boot
