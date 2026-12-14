@@ -1,31 +1,206 @@
--- mount.lua - volume switching for MiniOS (disk toolkit)
--- Install: copy to /toolkits/mount.lua. Adds: mount.
--- Lives outside the 4KB EEPROM because the core only needs the boot volume.
--- A switched volume is stored as the EEPROM boot address, so the next boot
--- keeps using it (that is how extensions on an add-on disk stay active).
-D.mount=function(a)
-  a=a:gsub("%s",""):lower()
-  if a==""then
-    W("ram\n")
-    for ad,t in component.list()do
-      if t=="filesystem"then
-        local v=component.proxy(ad)
-        W(ad.." "..(v.getLabel()or"").."\n")
+-- mount.lua - drive letters for MiniOS (disk toolkit)
+-- Install: copy to /toolkits/mount.lua. Adds: mount, plus drive letters.
+-- The letter layer lives here instead of the 4KB core: R: is always RAM and
+-- the boot volume becomes C: (or the letter that already points at it).
+--   mount                  list letters and volumes
+--   mount C | mount R      switch to a letter (R = RAM)
+--   mount <addr-prefix>    switch to that disk, binding a free letter if needed
+--   mount D <prefix|ram|C> bind letter D to a volume and switch to it
+--   mount D -              drop the binding of letter D
+-- Bindings are saved to /toolkits/letters so the next boot keeps them.
+
+local HOME = fs
+local DRV = { R = ram }
+local ADR = { R = "ram" }
+
+local function curPath()
+  local c = P:match("^%a:(.*)$") or P
+  if c == "" then c = "/" end
+  return c
+end
+
+local function addrOf(v)
+  if v.address then return v.address end
+  for x, t in component.list() do
+    if t == "filesystem" then
+      local ok, p = pcall(component.proxy, x)
+      if ok and p == v then return x end
+    end
+  end
+end
+
+local function freeLetter()
+  for c = 65, 90 do
+    local l = string.char(c)
+    if l ~= "R" and not DRV[l] then return l end
+  end
+end
+
+local function writeFile(path, data)
+  local f = HOME.open(path, "w")
+  if not f then return false end
+  HOME.write(f, data)
+  HOME.close(f)
+  return true
+end
+
+local function readFile(path)
+  local f = HOME.open(path, "r")
+  if not f then return nil end
+  local t = {}
+  while true do
+    local c = HOME.read(f, 4096)
+    if not c or c == "" then break end
+    t[#t + 1] = c
+  end
+  HOME.close(f)
+  return table.concat(t)
+end
+
+local function save()
+  local t = {}
+  for l, a in pairs(ADR) do
+    if l ~= "R" and a ~= "ram" then t[#t + 1] = l .. "=" .. a end
+  end
+  table.sort(t)
+  writeFile("/toolkits/letters", table.concat(t, "\n") .. (#t > 0 and "\n" or ""))
+end
+
+-- bindings saved by an earlier session (stale addresses are skipped)
+local saved = readFile("/toolkits/letters")
+if saved then
+  for l, a in saved:gmatch("(%a)=(%S+)") do
+    l = l:upper()
+    local ok, v = pcall(component.proxy, a)
+    if ok and v and l ~= "R" then DRV[l] = v ADR[l] = a end
+  end
+end
+
+local function bootLetter()
+  if fs == ram then return "R" end
+  if DRV.C == fs then return "C" end
+  for l, v in pairs(DRV) do
+    if v == fs then return l end
+  end
+  local l = not DRV.C and "C" or freeLetter()
+  if l then
+    DRV[l] = fs ADR[l] = addrOf(fs) or ""
+    save()
+  end
+  return l or "R"
+end
+
+local function switch(l)
+  local v = DRV[l]
+  if not v then return false end
+  fs = v P = l .. ":"
+  return true
+end
+
+P = bootLetter() .. ":"
+
+function A(p)
+  p = p or ""
+  local l = p:match("^(%a):")
+  if l then
+    l = l:upper()
+    if not switch(l) then W"nd\n"return"/"end
+    p = p:sub(3)
+  end
+  if p == "" then p = curPath()
+  elseif p:sub(1, 1) ~= "/" then
+    local b = curPath()
+    p = (b == "/" and "" or b) .. "/" .. p
+  end
+  local t = {}
+  for s in p:gmatch"[^/]+" do
+    if s == ".." then t[#t] = nil elseif s ~= "." then t[#t + 1] = s end
+  end
+  return "/" .. table.concat(t, "/")
+end
+
+D.cd = function(a)
+  local p = A(a)
+  if fs.isDirectory(p) then
+    local d = P:match("^%a:") or "R:"
+    P = d .. (p == "/" and "" or p)
+  else
+    W"nd\n"
+  end
+end
+
+local function findByPrefix(pre)
+  pre = pre:upper()
+  local v, ad, n
+  for x, t in component.list() do
+    if t == "filesystem" and x:upper():sub(1, #pre) == pre then
+      v = component.proxy(x) ad = x n = (n or 0) + 1
+    end
+  end
+  if n and n > 1 then return nil, "amb" end
+  return v, ad
+end
+
+D.mount = function(a)
+  local x, y = (a or ""):match("^%s*(%S*)%s*(.*)$")
+  x = (x or ""):upper()
+  y = (y or ""):gsub("%s", "")
+  if y:sub(1, 1) == "=" then y = y:sub(2) end
+  if x == "" then
+    W("R: ram\n")
+    for c = 65, 90 do
+      local l = string.char(c)
+      local v = DRV[l]
+      if v then
+        local lab = ""
+        if v.getLabel then
+          local ok, r = pcall(v.getLabel)
+          if ok and r then lab = tostring(r) end
+        end
+        W(l .. ": " .. tostring(ADR[l] or "?") .. " " .. lab .. "\n")
       end
     end
     return
   end
-  if a=="ram"then fs=ram P="/"W("RAM\n")return end
-  local v,n,ad
-  for x,t in component.list()do
-    if t=="filesystem"and x:sub(1,#a)==a then v=component.proxy(x)ad=x n=(n or 0)+1 end
+  -- bind: mount D <target>
+  if #x == 1 and y ~= "" then
+    if x == "R" then W"nd\n"return end
+    if y == "-" then
+      DRV[x] = nil ADR[x] = nil
+      if P:sub(1, 2) == x .. ":" then P = "R:" fs = ram end
+      save()
+      W"ok\n"
+      return
+    end
+    local v, ad
+    if y == "RAM" then v, ad = ram, "ram"
+    elseif #y == 1 and DRV[y] then v, ad = DRV[y], ADR[y]
+    else v, ad = findByPrefix(y) end
+    if not v then W(ad == "amb" and"amb\n"or"nf\n")return end
+    DRV[x] = v ADR[x] = ad or addrOf(v) or ""
+    switch(x)
+    save()
+    W"ok\n"
+    return
   end
-  if not v then W"nf\n"return end
-  if n>1 then W"amb\n"return end
-  fs=v P="/"
-  -- Store the choice as the boot volume so the next boot reuses this device
-  local ok,r=false,false
-  local e=component.list("eeprom")()
-  if e then ok,r=pcall(component.invoke,e,"setData",ad)end
-  W(ok and r~=false and"ok\n"or"ok ns\n")
+  -- switch: mount C | mount R
+  if #x == 1 then
+    if switch(x) then W"ok\n"else W"nf\n"end
+    return
+  end
+  if x == "RAM" then switch("R") W"ok\n"return end
+  -- switch by address prefix
+  local v, ad = findByPrefix(x)
+  if not v then W(ad == "amb" and"amb\n"or"nf\n")return end
+  local l
+  for k, z in pairs(DRV) do
+    if z == v then l = k break end
+  end
+  if not l then
+    l = freeLetter() or "C"
+    DRV[l] = v ADR[l] = ad or ""
+    save()
+  end
+  switch(l)
+  W(l .. ":\n")
 end

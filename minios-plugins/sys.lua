@@ -89,7 +89,7 @@ end
 
 D.find=function(a)
   local p,q=a:match("^(%S*)%s*(%S*)$")
-  p=p~=""and A(p)or P
+  p=A(p)
   local function walk(d)
     local ok,t=pcall(fs.list,d)
     if not ok or not t then return end

@@ -78,8 +78,8 @@ D.cd=function(a)local p=A(a)if fs.isDirectory(p)then P=p else W"nd\n"end end
 D.ls=function(a)T(A(a))end
 D.cat=function(a)W(R(A(a))or"nf\n")end
 D.echo=function(a)local t,f=a:match("(.-)%s*>%s*(%S+)$")if t then V(A(f),t.."\n")else W(a.."\n")end end
-D.mkdir=function(a)if not fs.makeDirectory(A(a))then W"er\n"end end
-D.rm=function(a)if not fs.remove(A(a))then W"er\n"end end
+D.mkdir=function(a)local p=A(a)if not fs.makeDirectory(p)then W"er\n"end end
+D.rm=function(a)local p=A(a)if not fs.remove(p)then W"er\n"end end
 D.install=function(a)
 local i=fd("internet")if not i then W"ne\n"return end
 local b=a~=""and a or"https://m.zip132sy.asia/"
