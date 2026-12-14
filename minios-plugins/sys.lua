@@ -1,6 +1,6 @@
 -- sys.lua - standard system utilities for MiniOS (disk toolkit)
 -- Install: copy to /toolkits/sys.lua. Adds: clear, df, label, touch,
--- head, tail, grep, wc, find, sort, uname, which, uptime, free, date, sleep.
+-- head, tail, grep, wc, find, sort, uname, which, uptime, free, date, sleep, calc, seq.
 local function lines(d)
   local t={}
   if d==""then return t end
@@ -127,3 +127,23 @@ D.date=function()
 end
 
 D.sleep=function(a)computer.pullSignal(tonumber(a)or 1)end
+
+-- calc <expr> - arithmetic expression
+D.calc=function(a)
+  if not a:match("^[%d%s%+%-%*/%^%.%(%)]+$")then W("calc expr\n")return end
+  local f=load("return "..a)
+  local ok,r=false,nil
+  if f then ok,r=pcall(f)end
+  if ok then W(tostring(r).."\n")else W"er\n"end
+end
+
+-- seq a [b] - count from a to b (or 1 to a)
+D.seq=function(a)
+  local x,y=a:match("^%s*(%-?%d+)%s*(%-?%d*)%s*$")
+  if not x then W("seq a [b]\n")return end
+  x=tonumber(x)
+  y=tonumber(y)or x
+  if y==x then x=1 end
+  local step=x<=y and 1 or -1
+  for i=x,y,step do W(i.."\n")end
+end

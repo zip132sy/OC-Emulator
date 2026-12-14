@@ -1,0 +1,96 @@
+-- text.lua - text utilities for MiniOS (disk toolkit)
+-- Install: copy to /toolkits/text.lua. Adds: sed, cut, uniq, diff, hex.
+local function lines(d)
+  local t={}
+  if d==""then return t end
+  local p=1
+  while true do
+    local i=d:find("\n",p,true)
+    if not i then t[#t+1]=d:sub(p)break end
+    t[#t+1]=d:sub(p,i-1)p=i+1
+    if p>#d then break end
+  end
+  return t
+end
+
+-- sed s/old/new/ file   print result
+-- sed -i s/old/new/ file  edit the file in place
+D.sed=function(a)
+  local edit=false
+  if a:sub(1,3)=="-i "then edit=true a=a:sub(4)end
+  local pat,rep,f=a:match("^s/(.-)/(.-)/%s+(%S+)$")
+  if not pat or pat==""then W("sed [-i] s/a/b/ file\n")return end
+  local d=R(A(f))
+  if d==nil then W"nf\n"return end
+  local out={}
+  for _,l in ipairs(lines(d))do
+    local r,p={},1
+    while true do
+      local i=l:find(pat,p,true)
+      if not i then r[#r+1]=l:sub(p)break end
+      r[#r+1]=l:sub(p,i-1)r[#r+1]=rep p=i+#pat
+    end
+    out[#out+1]=table.concat(r)
+  end
+  local res=table.concat(out,"\n")
+  if d:sub(-1)=="\n"then res=res.."\n"end
+  if edit then
+    if V(A(f),res)then W"ok\n"end
+  else W(res)end
+end
+
+-- cut N file - print the N-th whitespace separated field of every line
+D.cut=function(a)
+  local n,f=a:match("^(%d+)%s+(%S+)$")
+  local d=n and R(A(f))
+  if not d then W("cut N file\n")return end
+  n=tonumber(n)
+  for _,l in ipairs(lines(d))do
+    local i=0
+    for w in l:gmatch("%S+")do
+      i=i+1
+      if i==n then W(w.."\n")break end
+    end
+  end
+end
+
+-- uniq file - drop consecutive duplicate lines
+D.uniq=function(a)
+  local d=R(A(a))
+  if d==nil then W"nf\n"return end
+  local last
+  for _,l in ipairs(lines(d))do
+    if l~=last then W(l.."\n")last=l end
+  end
+end
+
+-- diff a b - line by line comparison
+D.diff=function(a)
+  local x,y=a:match("^(%S+)%s+(%S+)$")
+  if not x then W("diff a b\n")return end
+  local p,q=R(A(x)),R(A(y))
+  if p==nil or q==nil then W"nf\n"return end
+  local t,u=lines(p),lines(q)
+  local same=true
+  for i=1,math.max(#t,#u)do
+    if t[i]~=u[i]then
+      same=false
+      W(i.." -"..(t[i]or"").."\n"..i.." +"..(u[i]or"").."\n")
+    end
+  end
+  if same then W"same\n"end
+end
+
+-- hex file [bytes] - hex dump with offset and ascii column
+D.hex=function(a)
+  local f,n=a:match("^(%S+)%s*(%d*)$")
+  local d=f and R(A(f))
+  if d==nil then W("hex file [n]\n")return end
+  n=math.min(tonumber(n)or 256,#d)
+  for i=1,n,16 do
+    local c=d:sub(i,math.min(n,i+15))
+    local b={}
+    for j=1,#c do b[#b+1]=string.format("%02x",c:byte(j))end
+    W(string.format("%04x ",i-1)..table.concat(b," ").."  "..c:gsub("[^%g]",".").."\n")
+  end
+end
