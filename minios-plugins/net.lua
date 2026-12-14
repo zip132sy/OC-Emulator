@@ -191,7 +191,7 @@ D.unb64=function(a)
 end
 
 -- Download every toolkit into /toolkits and load it immediately.
--- install            -> https://m.zip132sy.asia/ (GitHub raw / Gitee raw fallback)
+-- install            -> https://m.zip132sy.asia/ (MiniOS repo raw fallback)
 -- install <base-url> -> custom mirror directory (must end with /)
 D.installall=nil
 function installall(a)
@@ -199,8 +199,8 @@ function installall(a)
   local M="https://m.zip132sy.asia/"
   local B={a~=""and a or M}
   if a==""then
-    B[2]="https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"
-    B[3]="https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios-plugins/"
+    B[2]="https://raw.githubusercontent.com/zip132sy/MiniOS/main/minios-plugins/"
+    B[3]="https://gitee.com/zip132sy/MiniOS/raw/main/minios-plugins/"
   end
   if not fs.isDirectory("/toolkits")then fs.makeDirectory("/toolkits")end
   local saved=0
@@ -232,7 +232,7 @@ D.install=function(a)installall(a)end
 D.update=function(a)
   if not it then W"nw\n"return end
   local base=a~=""and(a:sub(-1)=="/"and a or a.."/")or"https://m.zip132sy.asia/"
-  local U={base.."minios.efi","https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios.efi","https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios.efi"}
+  local U={base.."minios.efi","https://raw.githubusercontent.com/zip132sy/MiniOS/main/minios.efi","https://gitee.com/zip132sy/MiniOS/raw/main/minios.efi"}
   local core
   for _,u in ipairs(U)do
     local h=it.request(u)
