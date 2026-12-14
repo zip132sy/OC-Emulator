@@ -155,13 +155,17 @@ D.unb64=function(a)
 end
 
 -- Download every toolkit into /toolkits and load it immediately.
--- install            -> GitHub raw (Gitee raw fallback)
+-- install            -> https://m.zip132sy.asia/ (GitHub raw / Gitee raw fallback)
 -- install <base-url> -> custom mirror directory (must end with /)
 D.installall=nil
 function installall(a)
   if not it then W"nw\n"return end
-  local B={a~=""and a or"https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"}
-  if a==""then B[2]="https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios-plugins/"end
+  local M="https://m.zip132sy.asia/"
+  local B={a~=""and a or M}
+  if a==""then
+    B[2]="https://raw.githubusercontent.com/zip132sy/OC-Emulator/beta/minios-plugins/"
+    B[3]="https://gitee.com/zip132sy/OC-Emulator/raw/beta/minios-plugins/"
+  end
   if not fs.isDirectory("/toolkits")then fs.makeDirectory("/toolkits")end
   local saved=0
   for _,n in ipairs{"net","repl","files","sys","nano","mount"}do
