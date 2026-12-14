@@ -158,20 +158,76 @@ D.uptime=function()
   W(math.floor(s/3600)..":"..string.format("%02d:%02d",math.floor(s/60)%60,s%60).."\n")
 end
 
+-- Estimate the Lua memory reachable from the global table. Used when the
+-- runtime hides collectgarbage and freeMemory() is the OC LuaJ stub.
+local function mem_estimate()
+  local seen, total = {}, 0
+  local function add(v)
+    local t=type(v)
+    if t=="string" then
+      if not seen[v] then seen[v]=true total=total+#v+40 end
+    elseif t=="table" then
+      if not seen[v] then
+        seen[v]=true
+        total=total+40
+        for k,x in pairs(v)do
+          total=total+24
+          add(k)add(x)
+        end
+      end
+    elseif t=="function" then
+      if not seen[v] then
+        seen[v]=true
+        total=total+120
+        if debug and debug.getupvalue then
+          for i=1,80 do
+            local ok,n,x=pcall(debug.getupvalue,v,i)
+            if not ok or not n then break end
+            if n~="_ENV" then add(x)end
+          end
+        end
+      end
+    elseif t=="userdata" then
+      total=total+48
+    elseif t=="number" then
+      total=total+8
+    elseif t=="thread" then
+      total=total+256
+    end
+  end
+  local root=_G
+  if type(root)~="table" then root={D=D} end
+  add(root)
+  return total
+end
+
 D.free=function()
   local ot,t=pcall(computer.totalMemory)
-  if not ot then W"nmi\n"return end
+  if not ot or type(t)~="number" then W"nmi\n"return end
   local ok,f=pcall(computer.freeMemory)
-  local used
-  -- Real OC returns totalMemory/2 for freeMemory (a stub); fall back to the
-  -- Lua heap size there so the used figure is the actual memory in use.
-  if ok and f and f>0 and f*2~=t then
-    used=t-f
-  else
-    local og,g=pcall(collectgarbage,"count")
-    if og and g then used=math.floor(g*1024)end
+  local arch
+  if computer.getArchitecture then
+    local oa,a=pcall(computer.getArchitecture)
+    if oa and type(a)=="string" then arch=a end
   end
-  if not used then W"nmi\n"return end
+  -- Real OC's LuaJ architecture returns totalMemory/2 for freeMemory (a stub)
+  -- and its sandbox hides collectgarbage, so that figure is not usable.
+  local stub
+  if arch=="LuaJ" then stub=true
+  elseif arch then stub=false
+  else stub=ok and type(f)=="number" and f>0 and f*2==t end
+  local used
+  if ok and type(f)=="number" and f>=0 and not stub then
+    used=t-f
+  end
+  if not used and arch~="LuaJ" then
+    local okg,g=pcall(function()return collectgarbage("count")end)
+    if okg and type(g)=="number" and g>0 then
+      local v=math.floor(g*1024)
+      if v<=t then used=v end
+    end
+  end
+  if not used then used=mem_estimate()end
   if used<0 then used=0 end
   if t>0 and used>t then used=t end
   W(math.floor(used/1024).."K used / "..math.floor(t/1024).."K\n")
