@@ -6,6 +6,11 @@ local C=component
 local mad=C.list("modem")()
 local md=mad and C.proxy(mad)or nil
 local it=fd("internet")
+local function TR(en, zh, ...)
+  local s = LANG == "zh" and zh or en
+  if select("#", ...) > 0 then return string.format(s, ...) end
+  return s
+end
 
 -- Real OC returns the response asynchronously: read may return "" before
 -- data arrives, so loop until EOF or a short idle timeout.
@@ -49,12 +54,12 @@ end
 D.dev=function()for a,t in C.list()do W(t.." "..a.."\n")end end
 
 D.net=function()
-  W("modem "..(mad or"none").."\n")
+  W(TR("modem %s\n","调制解调器 %s\n",mad or TR("none","无")))
   if md then
     local ok,s=pcall(md.getStrength)
-    if ok then W("strength "..tostring(s).."\n")end
+    if ok then W(TR("strength %s\n","信号强度 %s\n",tostring(s)))end
   end
-  W("internet "..(it and"on"or"off").."\n")
+  W(TR("internet %s\n","网络 %s\n",it and TR("on","已连接")or TR("off","未连接")))
 end
 
 D.open=function(a)
@@ -82,7 +87,7 @@ D.ping=function(a)
   local n=3
   if t[1]=="-c"then n=tonumber(t[2])or 3 table.remove(t,1) table.remove(t,1)end
   local spec=t[1]
-  if not spec then W("ping host[:port] [-c n]\n")return end
+  if not spec then W(TR("ping host[:port] [-c n]\n","ping 主机[:端口] [-c 次数]\n"))return end
   local host,port=spec:match("^([^:]+):(%d+)$")
   if not host then host=spec port=80 end
   local upd=computer.uptime
@@ -146,7 +151,7 @@ D.wget=function(a)
     if a:sub(1,3)=="-f "then a=a:sub(4)end
   end
   local u,f=a:match("^(%S+)%s*(%S*)$")
-  if not u then W("wget [-f] url [file]\n")return end
+  if not u then W(TR("wget [-f] url [file]\n","wget [-f] 网址 [文件]\n"))return end
   if not it then W"nw\n"return end
   local h,e=it.request(u)
   if not h then W("er "..tostring(e).."\n")return end
@@ -174,7 +179,7 @@ end
 D.put=function(a)
   if not it then W"nw\n"return end
   local u,f=a:match("^(%S+)%s+(%S+)$")
-  if not u then W("put url file\n")return end
+  if not u then W(TR("put url file\n","put 网址 文件\n"))return end
   local d=R(A(f))
   if d==nil then W"nf\n"return end
   local h,e=it.request(u,d)
@@ -204,7 +209,7 @@ function installall(a)
   end
   if not fs.isDirectory("/toolkits")then fs.makeDirectory("/toolkits")end
   local saved=0
-  for _,n in ipairs{"net","repl","files","sys","nano","mount","text","sh","pkg"}do
+  for _,n in ipairs{"lang","net","repl","files","sys","nano","mount","text","sh","pkg"}do
     local d
     for _,b in ipairs(B)do
       local u=(b:sub(-1)=="/"and b or b.."/")..n..".lua"

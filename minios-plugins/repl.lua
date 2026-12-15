@@ -1,5 +1,10 @@
 -- repl.lua - Lua REPL for MiniOS (disk toolkit)
 -- Install: copy to /toolkits/repl.lua. Adds: lua.
+local function TR(en, zh, ...)
+  local s = LANG == "zh" and zh or en
+  if select("#", ...) > 0 then return string.format(s, ...) end
+  return s
+end
 D.lua=function()
   while 1 do
     W("lua> ")local s=I()

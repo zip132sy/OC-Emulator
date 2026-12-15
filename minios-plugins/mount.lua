@@ -10,6 +10,12 @@
 --   cd / cd -              drive root / previous directory (may change drive)
 -- Bindings are saved to /toolkits/letters so the next boot keeps them.
 
+local function TR(en, zh, ...)
+  local s = LANG == "zh" and zh or en
+  if select("#", ...) > 0 then return string.format(s, ...) end
+  return s
+end
+
 local HOME = fs
 local DRV = { R = ram }
 local ADR = { R = "ram" }

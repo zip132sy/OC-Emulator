@@ -17,6 +17,11 @@ local BASES={
   "https://gitee.com/zip132sy/minios-packages/raw/main/",
 }
 local IDX_PATH="/packages/.index"
+local function TR(en, zh, ...)
+  local s = LANG == "zh" and zh or en
+  if select("#", ...) > 0 then return string.format(s, ...) end
+  return s
+end
 
 local function listDir(path)
   local ok,t=pcall(fs.list,path)
@@ -142,7 +147,8 @@ end
 local function searchList(idx,terms)
   local res={}
   for n,e in pairs(idx)do
-    local hay=(n.." "..tostring(e.desc or"")):lower()
+    local dzh=(LANG=="zh" and e.desc_zh)and(" "..tostring(e.desc_zh))or""
+    local hay=(n.." "..tostring(e.desc or"")..dzh):lower()
     local ok=true
     for _,q in ipairs(terms)do
       if not hay:find(q,1,true)then ok=false break end
@@ -204,7 +210,8 @@ local function showPkg(n,e)
   if installed(n)then
     mark=outdated(n,e)and" *^"or" *"
   end
-  W(n.." "..tostring(e.ver or"").." "..tostring(e.desc or"")..mark.."\n")
+  local desc=(LANG=="zh" and e.desc_zh)or e.desc or""
+  W(n.." "..tostring(e.ver or"").." "..tostring(desc)..mark.."\n")
 end
 
 local function writeVer(n,e)
@@ -293,7 +300,7 @@ local function doInstall(args)
     local ok,err=resolve(n,idx,order,mark,stack)
     if not ok then
       local s=suggest(tostring(err),idx)
-      W("dep "..tostring(err)..(s and(" ("..s.."?)")or"").."\n")
+      W("dep "..tostring(err)..(s and TR(" (%s?)"," (是不是 %s?)",s)or"").."\n")
       return
     end
   end
@@ -308,7 +315,7 @@ local function doInstall(args)
         if req[n] then
           W(n.." "..tostring(cur).." -> "..tostring(new).."\n")
           installOne(n,p.e)
-        elseif ask("update "..n.." "..tostring(cur).." -> "..tostring(new).."? (y/n) ")then
+        elseif ask(TR("update %s %s -> %s? (y/n) ","更新 %s %s -> %s? (y/n) ",n,tostring(cur),tostring(new)))then
           W(n.." "..tostring(cur).." -> "..tostring(new).."\n")
           installOne(n,p.e)
         else
@@ -339,7 +346,8 @@ D.pkg=function(a)
     local hit=false
     for _,n in ipairs(names)do
       local e=idx[n]
-      local text=n.." "..tostring(e.desc or"")
+      local desc=(LANG=="zh" and e.desc_zh)or e.desc or""
+      local text=n.." "..tostring(desc)
       if not pat or text:lower():find(pat,1,true)then
         hit=true
         showPkg(n,e)
@@ -356,7 +364,7 @@ D.pkg=function(a)
     end
     local terms={}
     for w in rest:gmatch("%S+")do terms[#terms+1]=w:lower() end
-    if #terms==0 then W("pkg search word...\n")return end
+    if #terms==0 then W(TR("pkg search word...\n","pkg search 关键词...\n"))return end
     local res=searchList(idx,terms)
     if #res==0 then W"nm\n"return end
     for _,r in ipairs(res)do showPkg(r.n,idx[r.n])end
@@ -381,14 +389,14 @@ D.pkg=function(a)
     local e=idx and n and idx[n]
     if not e then W"nf\n"return end
     W(n.." "..tostring(e.ver or"").."\n")
-    W(tostring(e.desc or"").."\n")
+    W(tostring((LANG=="zh" and e.desc_zh)or e.desc or"").."\n")
     local deps=e.deps or{}
-    if #deps>0 then W("deps: "..table.concat(deps," ").."\n")end
+    if #deps>0 then W(TR("deps: %s\n","依赖: %s\n",table.concat(deps," ")))end
     if installed(n)then
       local o,cur,new=outdated(n,e)
-      if o then W("installed "..tostring(cur).." (update "..tostring(new)..")\n")
-      else W("installed "..tostring(cur or e.ver or"?").."\n")end
-    else W"not installed\n"end
+      if o then W(TR("installed %s (update %s)\n","已安装 %s (可更新 %s)\n",tostring(cur),tostring(new)))
+      else W(TR("installed %s\n","已安装 %s\n",tostring(cur or e.ver or"?")))end
+    else W(TR("not installed\n","未安装\n"))end
     return
   end
   if sub=="outdated"or sub=="check"then
@@ -398,7 +406,7 @@ D.pkg=function(a)
       return
     end
     local us=checkUpdates(idx)
-    if #us==0 then W"up to date\n"else printUpdates(us)end
+    if #us==0 then W(TR("up to date\n","已是最新\n"))else printUpdates(us)end
     return
   end
   if sub=="update"then
@@ -407,7 +415,7 @@ D.pkg=function(a)
     if not idx then W"nf\n"return end
     W"ok\n"
     local us=checkUpdates(idx)
-    if #us==0 then W"up to date\n"return end
+    if #us==0 then W(TR("up to date\n","已是最新\n"))return end
     printUpdates(us)
     for _,u in ipairs(us)do installOne(u.name,idx[u.name])end
     return
@@ -421,7 +429,7 @@ D.pkg=function(a)
     local targets={}
     if #args==0 then
       targets=checkUpdates(idx)
-      if #targets==0 then W"up to date\n"return end
+      if #targets==0 then W(TR("up to date\n","已是最新\n"))return end
       for _,t in ipairs(targets)do t.e=idx[t.name] end
       printUpdates(targets)
     else
@@ -446,14 +454,14 @@ D.pkg=function(a)
   if sub=="install"or sub=="add"then
     local args={}
     for w in rest:gmatch("%S+")do args[#args+1]=w end
-    if #args==0 then W("pkg install name...\n")return end
+    if #args==0 then W(TR("pkg install name...\n","pkg install 包名...\n"))return end
     doInstall(args)
     return
   end
   if sub=="remove"or sub=="rm"or sub=="uninstall"then
     local args={}
     for w in rest:gmatch("%S+")do args[#args+1]=w end
-    if #args==0 then W("pkg remove name...\n")return end
+    if #args==0 then W(TR("pkg remove name...\n","pkg remove 包名...\n"))return end
     for _,n in ipairs(args)do
       if installed(n)then
         local ok,r=pcall(fs.remove,"/packages/"..n..".lua")
@@ -465,7 +473,7 @@ D.pkg=function(a)
     end
     return
   end
-  W"pkg [list|search|installed|outdated|info|install|upgrade|remove|update]\n"
+  W(TR("pkg [list|search|installed|outdated|info|install|upgrade|remove|update]\n","用法: pkg [list|search|installed|outdated|info|install|upgrade|remove|update]\n"))
 end
 
 -- load already installed packages at boot

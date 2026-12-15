@@ -1,5 +1,10 @@
 -- files.lua - file operations for MiniOS (disk toolkit)
 -- Install: copy to /toolkits/files.lua. Adds: cp, mv, du, tree, stat.
+local function TR(en, zh, ...)
+  local s = LANG == "zh" and zh or en
+  if select("#", ...) > 0 then return string.format(s, ...) end
+  return s
+end
 local function join(a,b)return (a=="/"and""or a).."/"..b end
 
 local function copy(s,d)
@@ -15,7 +20,7 @@ end
 
 D.cp=function(a)
   local s,d=a:match("^(%S+)%s+(%S+)")
-  if not s then W("cp a b\n")return end
+  if not s then W(TR("cp a b\n", "cp 源 目标\n"))return end
   s,d=A(s),A(d)
   if not R(s)and not fs.isDirectory(s)then W"nf\n"return end
   if fs.isDirectory(d)then d=join(d,s:match("[^/]+$"))end
@@ -24,7 +29,7 @@ end
 
 D.mv=function(a)
   local s,d=a:match("^(%S+)%s+(%S+)")
-  if not s then W("mv a b\n")return end
+  if not s then W(TR("mv a b\n", "mv 源 目标\n"))return end
   s,d=A(s),A(d)
   if fs.isDirectory(d)then d=join(d,s:match("[^/]+$"))end
   if fs.rename and fs.rename(s,d)then return end
@@ -81,10 +86,10 @@ D.stat=function(a)
   local p=A(a)
   if fs.isDirectory(p)then
     local t=fs.list(p)
-    W("dir "..p.." "..#(t or{}).." entries\n")
+    W(TR("dir %s %d entries\n", "dir %s %d 项\n", p, #(t or{})))
     return
   end
   local d=R(p)
   if d==nil then W"nf\n"return end
-  W("file "..p.." "..#d.." bytes\n")
+  W(TR("file %s %d bytes\n", "file %s %d 字节\n", p, #d))
 end

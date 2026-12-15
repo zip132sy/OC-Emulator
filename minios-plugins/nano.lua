@@ -17,6 +17,11 @@ local dirty=false
 local msg=""
 local cut=nil
 local white,black=0xFFFFFF,0
+local function TR(en, zh, ...)
+  local s = LANG == "zh" and zh or en
+  if select("#", ...) > 0 then return string.format(s, ...) end
+  return s
+end
 
 -- Wait for a key_down through the component API (works without OpenOS globals).
 local function pk(t)
@@ -55,8 +60,8 @@ local function scroll()
 end
 
 local function status()
-  local name=fn==""and"[No Name]"or fn
-  local left=" "..name..(dirty and" [Modified]"or"")
+  local name=fn==""and TR("[No Name]","[未命名]")or fn
+  local left=" "..name..(dirty and TR(" [Modified]"," [已修改]")or"")
   local right=cy..","..cx
   local pad=W0-#left-#right-1
   if pad<0 then pad=0 end
@@ -75,7 +80,7 @@ local function redraw()
     if l and #l>0 then g.set(1,i+1,u.sub(l,hoff+1,hoff+W0)) end
   end
   status()
-  g.set(1,H0,(msg~=""and msg or"^O Save  ^X Exit  ^K Cut  ^U Paste  ^F Find  ^G Help"):sub(1,W0))
+  g.set(1,H0,(msg~=""and msg or TR("^O Save  ^X Exit  ^K Cut  ^U Paste  ^F Find  ^G Help","^O 保存  ^X 退出  ^K 剪切  ^U 粘贴  ^F 查找  ^G 帮助")):sub(1,W0))
   local sy=cy-top+1
   if sy>=1 and sy<=rows then
     local sx=cx-hoff
@@ -111,7 +116,7 @@ end
 
 local function confirm()
   g.setBackground(white)g.setForeground(black)
-  g.set(1,H0,((" Save modified buffer? (Y/N/C) ")..string.rep(" ",W0)):sub(1,W0))
+  g.set(1,H0,((TR(" Save modified buffer? (Y/N/C) "," 保存已修改的缓冲区? (Y/N/C) "))..string.rep(" ",W0)):sub(1,W0))
   g.setBackground(black)g.setForeground(white)
   while true do
     local ch,c=pk()
@@ -127,10 +132,10 @@ local function saveAs(name)
   local p=A(name)
   local d=table.concat(T,"\n")
   if V(p,d)then
-    fn=p dirty=false msg="Saved "..p.." ("..#d.."B)"
+    fn=p dirty=false msg=TR("Saved %s (%dB)","已保存 %s (%dB)",p,#d)
     return true
   end
-  msg="Write failed: "..p
+  msg=TR("Write failed: %s","写入失败: %s",p)
   return false
 end
 
@@ -143,27 +148,27 @@ local function search(q)
     if i==cy then from=#u.sub(l,1,cx-1)+1 end
     local b=l:find(q,from,true)
     if b then
-      cy=i cx=u.len(l:sub(1,b-1))+1 msg="Found: "..q
+      cy=i cx=u.len(l:sub(1,b-1))+1 msg=TR("Found: %s","已找到: %s",q)
       return
     end
   end
-  msg="Not found: "..q
+  msg=TR("Not found: %s","未找到: %s",q)
 end
 
 local function helpScreen()
   local lines={
-    "nano - MiniOS editor",
+    TR("nano - MiniOS editor","nano - MiniOS 编辑器"),
     "",
-    "  Arrows / Home / End / PgUp / PgDn   move",
-    "  Enter / Backspace / Delete          edit",
-    "  ^O  Save file       ^X  Exit",
-    "  ^K  Cut line        ^U  Paste line",
-    "  ^F  Find            ^G  This help",
-    "  ^C  Cursor position",
+    TR("  Arrows / Home / End / PgUp / PgDn   move","  方向键 / Home / End / PgUp / PgDn   移动"),
+    TR("  Enter / Backspace / Delete          edit","  Enter / Backspace / Delete          编辑"),
+    TR("  ^O  Save file       ^X  Exit","  ^O  保存文件        ^X  退出"),
+    TR("  ^K  Cut line        ^U  Paste line","  ^K  剪切行          ^U  粘贴行"),
+    TR("  ^F  Find            ^G  This help","  ^F  查找            ^G  本帮助"),
+    TR("  ^C  Cursor position","  ^C  光标位置"),
     "",
-    "  nano <file>   or   nano http://host/file",
+    TR("  nano <file>   or   nano http://host/file","  nano <文件>   或   nano http://host/file"),
     "",
-    "Press any key to return",
+    TR("Press any key to return","按任意键返回"),
   }
   g.setBackground(black)g.setForeground(white)
   g.fill(1,1,W0,H0," ")
@@ -175,29 +180,29 @@ local function open(arg)
   arg=(arg or""):gsub("^%s+",""):gsub("%s+$","")
   T={""}fn=""dirty=false msg=""
   cy,cx,top,hoff=1,1,1,0
-  if arg==""then msg="New buffer - ^O to save" return end
+  if arg==""then msg=TR("New buffer - ^O to save","新缓冲区 - 按 ^O 保存") return end
   if arg:match("^https?://")then
     local it=fd("internet")
-    if not it then msg="No internet card" return end
-    msg="Downloading "..arg
+    if not it then msg=TR("No internet card","无网卡") return end
+    msg=TR("Downloading %s","正在下载 %s",arg)
     redraw()
     local h,e=it.request(arg)
-    if not h then msg="Download failed: "..tostring(e) return end
+    if not h then msg=TR("Download failed: %s","下载失败: %s",tostring(e)) return end
     local d=h.read()or""
     h.close()
     T=split(d)
     fn=arg:match("/([^/]+)$")or"download.txt"
     dirty=true
-    msg="Downloaded "..#d.."B - ^O to save"
+    msg=TR("Downloaded %dB - ^O to save","已下载 %dB - 按 ^O 保存",#d)
   else
     fn=A(arg)
     local d=R(fn)
     if d then
       T=split(d)
-      msg="Opened "..fn.." ("..#d.."B)"
+      msg=TR("Opened %s (%dB)","已打开 %s (%dB)",fn,#d)
     else
       T={""}
-      msg="New file: "..fn
+      msg=TR("New file: %s","新文件: %s",fn)
     end
   end
 end
@@ -226,13 +231,13 @@ D.nano=function(a)
       if c==0x1D or c==0x9D or c==0x2A or c==0x36 or c==0x38 or c==0xB8 then
         -- modifier key itself
       elseif ctrl and(c==0x18 or c==0x1F)then
-        local n=ask("File name to write: ",fn)
+        local n=ask(TR("File name to write: ","写入文件名: "),fn)
         if n and n~=""then saveAs(n) end
       elseif ctrl and c==0x2D then
         if not dirty then break end
         local k=confirm()
         if k=="y"then
-          local n=ask("File name to write: ",fn)
+          local n=ask(TR("File name to write: ","写入文件名: "),fn)
           if n and n~=""and saveAs(n)then break end
         elseif k=="n"then
           break
@@ -242,19 +247,19 @@ D.nano=function(a)
         table.remove(T,cy)
         if #T==0 then T[1]="" end
         if cy>#T then cy=#T end
-        cx=1 dirty=true msg="Line cut"
+        cx=1 dirty=true msg=TR("Line cut","行已剪切")
       elseif ctrl and c==0x16 then
         if cut then
           table.insert(T,cy,cut)
-          cy=cy+1 cx=1 dirty=true msg="Pasted"
+          cy=cy+1 cx=1 dirty=true msg=TR("Pasted","已粘贴")
         end
       elseif ctrl and c==0x21 then
-        local q=ask("Search: ","")
+        local q=ask(TR("Search: ","查找: "),"")
         if q and q~=""then search(q) end
       elseif ctrl and c==0x22 then
         helpScreen()
       elseif ctrl and c==0x2E then
-        msg="Line "..cy..", Col "..cx..", "..#T.." lines"
+        msg=TR("Line %d, Col %d, %d lines","第 %d 行, 第 %d 列, 共 %d 行",cy,cx,#T)
       elseif c==0xCB then
         if cx>1 then cx=cx-1
         elseif cy>1 then cy=cy-1 cx=u.len(line())+1 end
@@ -309,7 +314,7 @@ D.nano=function(a)
     end
   end
   L()
-  W("nano: closed "..(fn==""and"buffer"or fn).."\n")
+  W(TR("nano: closed %s\n","nano: 已关闭 %s\n",fn==""and TR("buffer","缓冲区")or fn))
 end
 
 D.edit=D.nano

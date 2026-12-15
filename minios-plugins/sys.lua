@@ -2,6 +2,11 @@
 -- Install: copy to /toolkits/sys.lua. Adds: clear, df, label, touch,
 -- head, tail, grep, wc, find, sort, uname, which, uptime, free, date, sleep, calc, seq,
 -- more, basename, dirname, flash.
+local function TR(en, zh, ...)
+  local s = LANG == "zh" and zh or en
+  if select("#", ...) > 0 then return string.format(s, ...) end
+  return s
+end
 local function lines(d)
   local t={}
   if d==""then return t end
@@ -28,7 +33,7 @@ end
 D.label=function(a)
   if a~=""and fs.setLabel then fs.setLabel(a)end
   local v=fs.getLabel and fs.getLabel()
-  W((v or"(none)").."\n")
+  W((v or TR("(none)","(无)")).."\n")
 end
 
 D.touch=function(a)
@@ -49,7 +54,7 @@ D.head=function(a)
     d=SIN n=tonumber(a:match("%d+"))or 10
   else
     local f,k=a:match("^(%S+)%s*(%d*)$")
-    if not f then W("head file [n]\n")return end
+    if not f then W(TR("head file [n]\n","head 文件 [行数]\n"))return end
     d=R(A(f)) n=tonumber(k)or 10
     if d==nil then W"nf\n"return end
   end
@@ -63,7 +68,7 @@ D.tail=function(a)
     d=SIN n=tonumber(a:match("%d+"))or 10
   else
     local f,k=a:match("^(%S+)%s*(%d*)$")
-    if not f then W("tail file [n]\n")return end
+    if not f then W(TR("tail file [n]\n","tail 文件 [行数]\n"))return end
     d=R(A(f)) n=tonumber(k)or 10
     if d==nil then W"nf\n"return end
   end
@@ -77,7 +82,7 @@ D.grep=function(a)
   for w in a:gmatch("%S+")do t[#t+1]=w end
   if t[1]and t[1]:sub(1,1)=="-"then fl=t[1] table.remove(t,1)end
   local q,f=t[1],t[2]
-  if not q or(not f and not SIN)then W("grep [-niv] pat file\n")return end
+  if not q or(not f and not SIN)then W(TR("grep [-niv] pat file\n","grep [-niv] 模式 文件\n"))return end
   local d=inp(f)
   if d==nil then W"nf\n"return end
   local ig,inv,num=fl:find("i"),fl:find("v"),fl:find("n")
@@ -99,7 +104,7 @@ D.wc=function(a)
   local f=a:match("^%s*(%S*)%s*$")
   if f==""then f=nil end
   local d=inp(f)
-  if d==nil then W("wc file\n")return end
+  if d==nil then W(TR("wc file\n","wc 文件\n"))return end
   local t=lines(d)
   local words=0
   for _,l in ipairs(t)do
@@ -114,7 +119,7 @@ D.sort=function(a)
   for w in a:gmatch("%S+")do t[#t+1]=w end
   if t[1]and t[1]:sub(1,1)=="-"then fl=t[1] table.remove(t,1)end
   local d=inp(t[1])
-  if d==nil then W("sort [-rn] file\n")return end
+  if d==nil then W(TR("sort [-rn] file\n","sort [-rn] 文件\n"))return end
   local ls=lines(d)
   if fl:find("n")then
     table.sort(ls,function(x,y)
@@ -230,7 +235,7 @@ D.free=function()
   if not used then used=mem_estimate()end
   if used<0 then used=0 end
   if t>0 and used>t then used=t end
-  W(math.floor(used/1024).."K used / "..math.floor(t/1024).."K\n")
+  W(math.floor(used/1024).."K"..TR(" used / "," 已用 / ")..math.floor(t/1024).."K\n")
 end
 
 D.date=function()
@@ -242,7 +247,7 @@ D.sleep=function(a)computer.pullSignal(tonumber(a)or 1)end
 
 -- calc <expr> - arithmetic expression
 D.calc=function(a)
-  if not a:match("^[%d%s%+%-%*/%^%.%(%)]+$")then W("calc expr\n")return end
+  if not a:match("^[%d%s%+%-%*/%^%.%(%)]+$")then W(TR("calc expr\n","calc 表达式\n"))return end
   local f=load("return "..a)
   local ok,r=false,nil
   if f then ok,r=pcall(f)end
@@ -252,7 +257,7 @@ end
 -- seq a [b] - count from a to b (or 1 to a)
 D.seq=function(a)
   local x,y=a:match("^%s*(%-?%d+)%s*(%-?%d*)%s*$")
-  if not x then W("seq a [b]\n")return end
+  if not x then W(TR("seq a [b]\n","seq 起 [止]\n"))return end
   x=tonumber(x)
   y=tonumber(y)or x
   if y==x then x=1 end
@@ -275,7 +280,7 @@ D.more=function(a)
     for j=i,math.min(#t,i+rows-1)do W(t[j].."\n")end
     i=i+rows
     if i<=#t then
-      W"-- more --"
+      W(TR("-- more --","-- 更多 --"))
       while true do
         local ev,_,c,k=computer.pullSignal()
         if ev=="key_down"then

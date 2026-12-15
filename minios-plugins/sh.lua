@@ -7,6 +7,11 @@ local u = unicode
 local g = fd("gpu")
 local w, h = g.getResolution()
 local cx, cy = 1, 1
+local function TR(en, zh, ...)
+  local s = LANG == "zh" and zh or en
+  if select("#", ...) > 0 then return string.format(s, ...) end
+  return s
+end
 
 local function scroll()
   g.copy(1, 2, w, h - 1, 0, -1)
@@ -250,7 +255,7 @@ D.alias = function(a)
     return
   end
   local n, v = a:match("^([^=%s]+)%s*=%s*(.+)$")
-  if not n then W("alias n=cmd\n")return end
+  if not n then W(TR("alias n=cmd\n","alias 名称=命令\n"))return end
   defAlias(n, v)
   save()
   W"ok\n"
@@ -275,7 +280,7 @@ D.export = function(a)
     return
   end
   local n, v = a:match("^([^=%s]+)%s*=%s*(.-)$")
-  if not n then W("export K=V\n")return end
+  if not n then W(TR("export K=V\n","export 变量=值\n"))return end
   ENV[n] = v
   save()
   W"ok\n"
@@ -299,7 +304,7 @@ end
 
 D.source = function(a)
   local p = a:match("^%s*(%S+)")
-  if not p then W("source file\n")return end
+  if not p then W(TR("source file\n","source 文件\n"))return end
   lf(p)
 end
 
