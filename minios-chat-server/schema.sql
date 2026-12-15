@@ -7,10 +7,24 @@ CREATE TABLE IF NOT EXISTS users (
   token TEXT NOT NULL UNIQUE,
   role TEXT NOT NULL DEFAULT 'User',
   hide_blocked_public INTEGER NOT NULL DEFAULT 1,
+  reg_ip TEXT,
   created_at INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_unique ON users(username COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+CREATE INDEX IF NOT EXISTS idx_users_reg_ip ON users(reg_ip);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+INSERT OR IGNORE INTO app_settings (key, value) VALUES ('max_accounts_per_ip', '2');
+
+CREATE TABLE IF NOT EXISTS server_metrics (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+INSERT OR IGNORE INTO server_metrics (key, value) VALUES ('error_count', '0');
 
 CREATE TABLE IF NOT EXISTS posts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

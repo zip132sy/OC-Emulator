@@ -742,6 +742,29 @@ select.input { width: auto; padding-right: 30px; font-family: var(--font-mono); 
 .switch input:checked + .switch-track .switch-thumb { transform: translateX(26px); background: var(--sun); }
 .switch input:focus-visible + .switch-track { box-shadow: 3px 3px 0 var(--ink), 0 0 0 3px var(--blue); }
 
+/* server status */
+.status-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 6px; }
+.status-meta { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-2); margin-top: 4px; overflow-wrap: anywhere; }
+.status-dot {
+  width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto;
+  border: 1.5px solid var(--ink); background: var(--sun); display: inline-block;
+}
+.status-dot.online { background: var(--mint); animation: pulseDot 2.4s ease-in-out infinite; }
+.status-dot.error { background: var(--coral); animation: pulseDot 1.2s ease-in-out infinite; }
+.status-dot.pending { background: var(--sun); }
+.status-card .status-line strong { font-family: var(--font-display); font-size: 18px; letter-spacing: -0.02em; }
+@keyframes pulseDot {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(23, 32, 51, 0.18); }
+  50% { box-shadow: 0 0 0 4px rgba(23, 32, 51, 0.08); }
+}
+.admin-server-panel { margin-bottom: 16px; padding: 15px 16px; background: var(--paper); }
+.server-panel-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; align-items: start; }
+.server-panel-grid h3 { margin: 4px 0 6px; font-family: var(--font-display); font-size: 23px; letter-spacing: -0.02em; }
+.server-panel-grid .status-line strong { font-family: var(--font-display); font-size: 22px; }
+.server-panel-grid .hint { margin: 8px 0 0; }
+.server-settings { padding-left: 18px; border-left: 2px dashed var(--line-soft); }
+.server-settings .hint { margin: 0 0 10px; }
+
 /* role plates */
 .role-plate {
   display: inline-flex; align-items: center; gap: 4px;
@@ -844,6 +867,8 @@ select.input { width: auto; padding-right: 30px; font-family: var(--font-mono); 
 
 @media (max-width: 760px) {
   .admin-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .server-panel-grid { grid-template-columns: 1fr; }
+  .server-settings { padding-left: 0; border-left: 0; border-top: 2px dashed var(--line-soft); padding-top: 14px; }
   .error-stamp { width: 68px; height: 68px; font-size: 8px; }
   .error-code { text-shadow: 4px 4px 0 var(--coral); }
   .topbar-inner { flex-wrap: wrap; gap: 9px 12px; padding: 9px 12px; }

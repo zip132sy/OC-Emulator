@@ -51,9 +51,13 @@ const state = {
   postVisibility: 'public',
   postAudience: [],
   feedFriends: null,
+  serverStatus: null,
+  pendingChat: null,
   admin: {
     tab: 'users',
     stats: null,
+    status: null,
+    settings: null,
     users: [],
     posts: [],
     comments: [],
@@ -236,12 +240,18 @@ async function refreshView() {
       await loadFeed();
       state.feedLoading = false;
       renderFeed();
+      refreshServerStatus();
     } else if (state.view === 'chats') {
       if (!isLoggedIn()) return renderGate('登录后可以查看私聊和群聊');
       renderLoading('CHAT / PRIVATE & GROUPS', '聊天<em>室</em>', '正在加载私聊和群聊...');
       await Promise.all([loadChats(), loadGroups()]);
       renderChats();
       startPolling();
+      if (state.pendingChat) {
+        const target = state.pendingChat;
+        state.pendingChat = null;
+        await openPrivate(target.uid, target.username);
+      }
     } else if (state.view === 'friends') {
       if (!isLoggedIn()) return renderGate('登录后可以管理好友');
       renderLoading('SOCIAL GRAPH / FRIENDS', '好友<em>名单</em>', '正在加载好友列表...');
@@ -437,7 +447,7 @@ function renderAuthModal() {
       </div>
       <button class="btn primary full" type="submit">注册并登录</button>
     </form>
-    <div class="auth-note"><b>请记住：</b>注册成功后会显示唯一 UID，请妥善保存。忘记账号名时可用 UID + 密码登录。</div>`;
+    <div class="auth-note"><b>请记住：</b>注册成功后会显示唯一 UID，请妥善保存。忘记账号名时可用 UID + 密码登录。<br><b>注册限制：</b>同一 IP 默认最多注册 2 个账号（管理员可在后台调整）。</div>`;
 
   modalRoot.innerHTML = `<div class="modal-backdrop" data-close></div>
     <div class="modal auth-modal card" role="dialog" aria-modal="true" aria-label="${isLogin ? '登录' : '注册'}">
@@ -564,6 +574,40 @@ function renderAudienceList() {
   updateAudienceCount();
 }
 
+function statusCardHtml() {
+  const s = state.serverStatus;
+  if (!s) {
+    return `<div class="rail-kicker">SERVER / STATUS</div>
+      <div class="status-line"><span class="status-dot pending"></span><strong>正在检查服务器状态...</strong></div>`;
+  }
+  const online = s.online !== false && s.db_ok !== false;
+  const errCount = Number(s.error_count) || 0;
+  const lastAt = Number(s.last_error_at) || 0;
+  return `<div class="rail-kicker">SERVER / STATUS</div>
+    <div class="status-line"><span class="status-dot ${online ? 'online' : 'error'}"></span><strong>${online ? '服务器运行正常' : '服务器异常'}</strong><span class="badge ${online ? 'friends' : 'new'}">${online ? 'ONLINE' : 'ERROR'}</span></div>
+    <div class="status-meta">${online ? `数据库正常 · 延迟 ${Number(s.db_latency_ms) || 0} ms` : esc(s.offline_error || '数据库暂时无法访问')}</div>
+    <div class="status-meta">${errCount > 0 ? `运行记录：${errCount} 次错误${lastAt ? ' · 最近 ' + fmtTime(lastAt) : ''}` : '运行期间没有记录到错误'}</div>
+    <div class="rail-kicker" style="margin:8px 0 0">最近检查 ${fmtTime(s.now || Date.now())}</div>`;
+}
+
+async function loadServerStatus() {
+  try {
+    state.serverStatus = await api('/status');
+  } catch (e) {
+    state.serverStatus = { online: false, db_ok: false, offline_error: errorText(e), error_count: 0, now: Date.now() };
+  }
+}
+
+function updateStatusCardDom() {
+  const el = $('#server-status-card');
+  if (el) el.innerHTML = statusCardHtml();
+}
+
+async function refreshServerStatus() {
+  await loadServerStatus();
+  updateStatusCardDom();
+}
+
 function postCardHtml(p) {
   return `<article class="card post" data-id="${Number(p.id)}">
     <div class="post-head">
@@ -648,7 +692,8 @@ function railHtml() {
       <div class="rail-kicker">ACCOUNT RULE</div>
       <h3>账号名唯一</h3>
       <p>登录使用账号名 + 密码。如果忘记账号名，可以用 <b>UID + 密码</b> 辅助登录。</p>
-    </section>`;
+    </section>
+    <section class="card rail-card status-card" id="server-status-card">${statusCardHtml()}</section>`;
 }
 
 function renderFeed() {
@@ -1341,7 +1386,13 @@ function renderFriends() {
       </section>
       <section class="card panel">
         <h3>我的好友 (${friends.length})</h3>
-        <div class="list">${friends.length ? friends.map((f) => friendItem(f, 'remove', '删除', 'danger')).join('') : '<div class="empty">还没有好友</div>'}</div>
+        <div class="list">${friends.length ? friends.map((f) => `<div class="list-item">
+          <div class="who"><div class="name">${esc(f.username)} ${rolePlate(f.role)}</div><div class="uid">${esc(f.uid)}</div></div>
+          <div class="row">
+            <button class="btn blue sm" data-message-friend="${esc(f.uid)}" data-message-name="${esc(f.username)}">发消息</button>
+            <button class="btn danger sm" data-friend-action="remove" data-uid="${esc(f.uid)}">删除</button>
+          </div>
+        </div>`).join('') : '<div class="empty">还没有好友</div>'}</div>
       </section>
       <section class="card panel">
         <h3>收到的申请 (${incoming.length})</h3>
@@ -1368,12 +1419,23 @@ function renderFriends() {
     } catch (err) { toast(errorText(err), 'error'); }
   };
   main.onclick = async (e) => {
+    const msgBtn = e.target.closest('[data-message-friend]');
+    if (msgBtn) {
+      state.chatTab = 'private';
+      state.pendingChat = {
+        uid: msgBtn.dataset.messageFriend,
+        username: msgBtn.dataset.messageName || msgBtn.dataset.messageFriend,
+      };
+      setView('chats');
+      return;
+    }
     const add = e.target.closest('[data-add-friend]');
     if (add) {
       try {
         const d = await api('/friends/request', { method: 'POST', body: { uid: add.dataset.addFriend } });
         const msg = d.status === 'accepted' ? '对方已同意，成为好友' : (d.status === 'friends' ? '已经是好友' : '好友申请已发送');
         toast(msg, 'success');
+        state.feedFriends = null;
         await loadFriends();
         renderFriends();
       } catch (err) { toast(errorText(err), 'error'); }
@@ -1385,6 +1447,7 @@ function renderFriends() {
     try {
       await api(path, { method: 'POST', body: { uid: btn.dataset.uid } });
       toast('操作成功', 'success');
+      state.feedFriends = null;
       await loadFriends();
       renderFriends();
     } catch (err) { toast(errorText(err), 'error'); }
@@ -1661,8 +1724,14 @@ async function loadAdminData() {
   const admin = state.admin;
   admin.loading = true;
   try {
-    const [statsResp] = await Promise.all([api('/admin/stats'), loadAdminTab()]);
+    const [statsResp, , statusResp] = await Promise.all([
+      api('/admin/stats'),
+      loadAdminTab(),
+      api('/admin/status'),
+    ]);
     admin.stats = statsResp.stats || null;
+    admin.status = statusResp.status || null;
+    admin.settings = statusResp.settings || null;
   } catch (e) {
     throw e;
   } finally {
@@ -1747,18 +1816,49 @@ function renderAdmin() {
   if (!hasAdminRole()) { renderForbidden('需要 Admin 或 Owner 组权限才能进入管理后台'); return; }
   const admin = state.admin;
   const s = admin.stats || {};
+  const server = admin.status || {};
+  const online = server.online !== false && server.db_ok !== false;
+  const errCount = Number(server.error_count) || 0;
+  const maxIp = admin.settings ? Number(admin.settings.max_accounts_per_ip) : 2;
   const statCard = (num, label) => `<div class="admin-stat"><b>${Number(num) || 0}</b><span>${label}</span></div>`;
   main.innerHTML = `<div class="page-head">
       <div>
         <div class="kicker">ADMIN CONSOLE / ${normRole(state.user.role)} PLATE</div>
         <h1>管理<em>后台</em></h1>
-        <p>查看站点统计、调整用户铭牌，并处理动态与评论。</p>
+        <p>查看服务器状态与站点统计、调整注册限制和用户铭牌，并处理动态与评论。</p>
       </div>
       <div class="row">
         ${rolePlate(state.user.role)}
         <button class="btn ghost sm" id="admin-refresh">刷新</button>
       </div>
     </div>
+    <section class="card panel admin-server-panel">
+      <div class="server-panel-grid">
+        <div class="server-runtime">
+          <div class="kicker">SERVER / RUNTIME</div>
+          <h3>服务器状态</h3>
+          <div class="status-line">
+            <span class="status-dot ${online ? 'online' : 'error'}"></span>
+            <strong>${online ? '运行正常' : '服务异常'}</strong>
+            <span class="badge ${online ? 'friends' : 'new'}">${online ? 'ONLINE' : 'ERROR'}</span>
+          </div>
+          <div class="status-meta">数据库：${server.db_ok !== false ? '正常' : '无法连接'} · 延迟 ${Number(server.db_latency_ms) || 0} ms · 检查时间 ${fmtTime(server.now || Date.now())}</div>
+          <div class="status-meta">${errCount > 0
+            ? `运行期间记录到 ${errCount} 次错误${server.last_error_at ? ' · 最近 ' + fmtTime(server.last_error_at) : ''}${server.last_error_message ? ' · ' + esc(server.last_error_message) : ''}${server.last_error_path ? ' (' + esc(server.last_error_path) + ')' : ''}`
+            : '运行期间没有记录到错误'}</div>
+          <div class="hint">运行时：${esc(server.runtime || 'Cloudflare Workers + D1')} · 服务：${esc(server.service || 'minios-chat')}</div>
+        </div>
+        <div class="server-settings">
+          <div class="kicker">REGISTRATION / IP LIMIT</div>
+          <h3>同 IP 注册数量限制</h3>
+          <p class="hint">默认每个 IP 最多注册 2 个账号；设为 0 表示不限制。</p>
+          <form id="admin-ip-limit-form" class="row">
+            <input id="admin-ip-limit" type="number" class="input" min="0" max="1000" step="1" style="width:120px" value="${maxIp}">
+            <button class="btn primary sm" type="submit">保存限制</button>
+          </form>
+        </div>
+      </div>
+    </section>
     <div class="admin-stats">
       ${statCard(s.users, '用户')}
       ${statCard(s.posts, '动态')}
@@ -1775,6 +1875,21 @@ function renderAdmin() {
       <button class="tab ${admin.tab === 'comments' ? 'active' : ''}" data-admin-tab="comments">评论管理</button>
     </div>
     <section class="card panel admin-panel" id="admin-panel">${adminTabHtml()}</section>`;
+
+  $('#admin-ip-limit-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const raw = $('#admin-ip-limit').value;
+    const max = Number(raw);
+    if (!Number.isInteger(max) || max < 0 || max > 1000) {
+      toast('请输入 0-1000 之间的整数（0 表示不限制）', 'warn');
+      return;
+    }
+    try {
+      const d = await api('/admin/settings', { method: 'POST', body: { max_accounts_per_ip: max } });
+      state.admin.settings = d.settings;
+      toast('已保存：每个 IP 最多注册 ' + max + ' 个账号' + (max === 0 ? '（不限制）' : ''), 'success');
+    } catch (err) { toast(errorText(err), 'error'); }
+  };
 
   $('#admin-refresh').onclick = async () => {
     try {

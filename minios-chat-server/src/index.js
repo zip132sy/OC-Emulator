@@ -57,6 +57,7 @@ function errorTitleFor(status) {
   if (status === 403) return '这里不对你开放';
   if (status === 404) return '页面走丢了';
   if (status === 409) return '内容发生了冲突';
+  if (status === 429) return '操作过于频繁';
   return '请求没有成功';
 }
 
@@ -139,6 +140,80 @@ async function readBody(request) {
     throw new ApiError('JSON object expected');
   }
   return data;
+}
+
+function clientIp(request) {
+  const cf = request.headers.get('cf-connecting-ip');
+  if (cf) return cf.trim();
+  const xff = request.headers.get('x-forwarded-for');
+  if (xff) return xff.split(',')[0].trim();
+  return null;
+}
+
+async function getMaxAccountsPerIp(env) {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT value FROM app_settings WHERE key = 'max_accounts_per_ip'"
+    ).first();
+    const n = parseInt(row ? row.value : '2', 10);
+    return Number.isFinite(n) && n >= 0 ? n : 2;
+  } catch {
+    return 2;
+  }
+}
+
+async function recordServerError(env, request, err) {
+  if (!env || !env.DB) return;
+  try {
+    const url = new URL(request.url);
+    const now = Date.now();
+    const current = await env.DB.prepare(
+      "SELECT value FROM server_metrics WHERE key = 'error_count'"
+    ).first();
+    const count = (parseInt(current ? current.value : '0', 10) || 0) + 1;
+    const message = String(err && err.message ? err.message : err).slice(0, 300);
+    const path = (url.pathname + url.search).slice(0, 220);
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR REPLACE INTO server_metrics (key, value) VALUES ('error_count', ?)").bind(String(count)),
+      env.DB.prepare("INSERT OR REPLACE INTO server_metrics (key, value) VALUES ('last_error_at', ?)").bind(String(now)),
+      env.DB.prepare("INSERT OR REPLACE INTO server_metrics (key, value) VALUES ('last_error_message', ?)").bind(message),
+      env.DB.prepare("INSERT OR REPLACE INTO server_metrics (key, value) VALUES ('last_error_path', ?)").bind(path),
+    ]);
+  } catch { /* metrics must never break error responses */ }
+}
+
+async function collectServerStatus(env, detailed = false) {
+  const started = Date.now();
+  let dbOk = true;
+  let dbError = null;
+  let metrics = {};
+  try {
+    await env.DB.prepare('SELECT 1 AS x').first();
+    const rows = await env.DB.prepare('SELECT key, value FROM server_metrics').all();
+    for (const row of rows.results || []) metrics[row.key] = row.value;
+  } catch (e) {
+    dbOk = false;
+    dbError = String(e && e.message ? e.message : e);
+  }
+  const latency = Date.now() - started;
+  const errorCount = parseInt(metrics.error_count || '0', 10) || 0;
+  const lastAt = parseInt(metrics.last_error_at || '0', 10) || null;
+  const out = {
+    online: dbOk,
+    db_ok: dbOk,
+    db_latency_ms: latency,
+    error_count: errorCount,
+    last_error_at: lastAt,
+    now: Date.now(),
+  };
+  if (detailed) {
+    out.service = 'minios-chat';
+    out.runtime = 'Cloudflare Workers + D1';
+    out.db_error = dbError;
+    out.last_error_message = metrics.last_error_message || null;
+    out.last_error_path = metrics.last_error_path || null;
+  }
+  return out;
 }
 
 function getToken(request) {
@@ -264,6 +339,18 @@ async function handleRegister(request, env) {
     'SELECT uid FROM users WHERE username = ? COLLATE NOCASE'
   ).bind(username).first();
   if (existing) throw new ApiError('account name already taken', 409);
+  const ip = clientIp(request);
+  if (ip) {
+    const maxPerIp = await getMaxAccountsPerIp(env);
+    if (maxPerIp > 0) {
+      const row = await env.DB.prepare(
+        'SELECT COUNT(*) AS n FROM users WHERE reg_ip = ?'
+      ).bind(ip).first();
+      if ((Number(row && row.n) || 0) >= maxPerIp) {
+        throw new ApiError(`too many accounts from this IP (limit: ${maxPerIp})`, 429);
+      }
+    }
+  }
   const salt = randomHex(16);
   const hash = await hashPassword(password, salt);
   const token = randomHex(32);
@@ -271,8 +358,8 @@ async function handleRegister(request, env) {
   const now = Date.now();
   try {
     await env.DB.prepare(
-      'INSERT INTO users (uid, username, password_hash, salt, token, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).bind(uid, username, hash, salt, token, 'User', now).run();
+      'INSERT INTO users (uid, username, password_hash, salt, token, role, hide_blocked_public, reg_ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).bind(uid, username, hash, salt, token, 'User', 1, ip, now).run();
   } catch (e) {
     if (String(e && e.message ? e.message : e).toLowerCase().includes('unique')) {
       throw new ApiError('account name already taken', 409);
@@ -616,6 +703,7 @@ async function handleDeletePost(env, me, id) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM likes WHERE post_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM post_audience WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
   ]);
   return json({ ok: true, deleted: id });
@@ -1003,6 +1091,39 @@ async function handlePrivateMessages(peerParam, url, request, env, me, isPost) {
   });
 }
 
+async function handlePublicStatus(env) {
+  const status = await collectServerStatus(env, false);
+  return json({ ok: true, service: 'minios-chat', ...status });
+}
+
+async function handleAdminStatus(env, me) {
+  ensureAdmin(me);
+  const status = await collectServerStatus(env, true);
+  const maxAccountsPerIp = await getMaxAccountsPerIp(env);
+  return json({
+    ok: true,
+    status,
+    settings: { max_accounts_per_ip: maxAccountsPerIp },
+  });
+}
+
+async function handleAdminUpdateSettings(request, env, me) {
+  ensureAdmin(me);
+  const body = await readBody(request);
+  if (body.max_accounts_per_ip === undefined) {
+    throw new ApiError('max_accounts_per_ip required');
+  }
+  const raw = body.max_accounts_per_ip;
+  const max = typeof raw === 'string' ? Number(raw.trim()) : Number(raw);
+  if (!Number.isInteger(max) || max < 0 || max > 1000) {
+    throw new ApiError('max_accounts_per_ip must be an integer between 0 and 1000');
+  }
+  await env.DB.prepare(
+    "INSERT INTO app_settings (key, value) VALUES ('max_accounts_per_ip', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).bind(String(max)).run();
+  return json({ ok: true, settings: { max_accounts_per_ip: max } });
+}
+
 async function handleSetupStatus(request, env, me) {
   const owner = await env.DB.prepare(
     "SELECT uid FROM users WHERE role = 'Owner' LIMIT 1"
@@ -1170,6 +1291,7 @@ async function handleAdminDeletePost(env, me, id) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM likes WHERE post_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM post_audience WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
   ]);
   return json({ ok: true, deleted: id });
@@ -1231,6 +1353,7 @@ async function route(request, env) {
   }
   if (path === '/register' && method === 'POST') return await handleRegister(request, env);
   if (path === '/login' && method === 'POST') return await handleLogin(request, env);
+  if (path === '/status' && method === 'GET') return await handlePublicStatus(env);
 
   const me = await currentUser(request, env);
 
@@ -1314,6 +1437,8 @@ async function route(request, env) {
 
   if (path === '/setup/status' && method === 'GET') return await handleSetupStatus(request, env, me);
   if (path === '/admin/claim-owner' && method === 'POST') return await handleClaimOwner(request, env, me);
+  if (path === '/admin/status' && method === 'GET') return await handleAdminStatus(env, me);
+  if (path === '/admin/settings' && method === 'POST') return await handleAdminUpdateSettings(request, env, me);
   if (path === '/admin/stats' && method === 'GET') return await handleAdminStats(env, me);
   if (path === '/admin/users' && method === 'GET') return await handleAdminUsers(url, env, me);
   if (path === '/admin/posts' && method === 'GET') return await handleAdminPosts(url, env, me);
@@ -1356,6 +1481,7 @@ export default {
         return fail(e.message, e.status);
       }
       console.error(e);
+      await recordServerError(env, request, e);
       if (wantsHtml(request)) {
         return errorPageResponse(
           request,
