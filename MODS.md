@@ -1,6 +1,6 @@
 # Mods 统一组件（Robot / Drone / Microcontroller）
 
-> 本文档对应 `mods.lua`（v1.1.0），由 `oc-emulator.lua` 在启动时加载并注册为 `mods` 组件。Mods 设备还会注册原版组件名（`robot` / `drone` / `microcontroller`）与升级组件。
+> 本文档对应 `mods.lua`（v1.2.0），由 `oc-emulator.lua` 在启动时加载并注册为 `mods` 组件。Mods 设备还会注册原版组件名（`robot` / `drone` / `microcontroller`）与升级组件。
 
 ---
 
@@ -332,6 +332,14 @@ print(mods.getVersion())
 | `mods.take(name[,count])` | 取出物品，返回实际取出数量。 |
 | `mods.clearInventory()` | 清空物品栏。 |
 | `mods.getInventory([side])` | 物品栏内容快照。 |
+| `mods.inventoryText()` | 物品栏文本列表（每行 `槽位: 名称 x数量`）。 |
+| `mods.craft(name[,count])` | 按配方合成，从物品栏扣除材料并返回 `true, 结果物品, 数量`；失败返回 `nil, 原因`。 |
+| `mods.recipes()` | 返回全部配方表（`name` / `result` / `count` / `ingredients`）。 |
+| `mods.recipeText()` | 返回全部配方的可读文本。 |
+| `mods.crafting.add(name,ingredients,result[,count])` | 注册或覆盖自定义配方；`ingredients = { {名称,数量}, ... }`，支持 `#log`、`#planks`、`#stone`、`#wool` 标签。 |
+| `mods.crafting.craft(name[,count])` | 同 `mods.craft`。 |
+| `mods.crafting.list()` | 同 `mods.recipes`。 |
+| `mods.crafting.text()` | 同 `mods.recipeText`。 |
 | `mods.equip(name[,maxDurability])` | 装备工具。 |
 | `mods.unequip()` | 卸下工具。 |
 | `mods.getEquipped()` | 已装备工具名称与耐久。 |

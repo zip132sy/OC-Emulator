@@ -24,7 +24,7 @@ local mods = {}
 -- Device state (populated in resetState below)
 local state
 
-local VERSION = "1.1.0"
+local VERSION = "1.2.0"
 mods.type = "mods"
 mods.tier = 3
 mods.version = VERSION
@@ -973,6 +973,154 @@ function mods.clearInventory()
   state.selected = 1
   return true
 end
+
+function mods.inventoryText()
+  local lines = {}
+  for i = 1, state.inventorySize do
+    local st = state.inv[i]
+    if st then
+      lines[#lines + 1] = string.format("%2d: %s x%d", i, st.name, st.count)
+    end
+  end
+  if #lines == 0 then return "empty" end
+  return table.concat(lines, "\n")
+end
+
+-- ============================================================
+-- Crafting
+-- ============================================================
+local recipes = {}
+
+local function addRecipe(name, result, count, ingredients)
+  if type(name) ~= "string" or name == "" or type(result) ~= "string" or result == "" then
+    return nil, "name and result expected"
+  end
+  if type(ingredients) ~= "table" or #ingredients == 0 then
+    return nil, "ingredients expected"
+  end
+  local ing = {}
+  for _, it in ipairs(ingredients) do
+    if type(it) ~= "table" then return nil, "ingredient table expected" end
+    local iname = it[1] or it.name
+    local icount = toInt(it[2] or it.count) or 1
+    if type(iname) ~= "string" or iname == "" or icount <= 0 then
+      return nil, "bad ingredient"
+    end
+    ing[#ing + 1] = { name = iname, count = icount }
+  end
+  local n = toInt(count) or 1
+  if n <= 0 then return nil, "count must be > 0" end
+  for i, r in ipairs(recipes) do
+    if r.name:lower() == name:lower() then
+      recipes[i] = { name = name, result = result, count = n, ingredients = ing }
+      return true
+    end
+  end
+  recipes[#recipes + 1] = { name = name, result = result, count = n, ingredients = ing }
+  return true
+end
+
+local function matchIngredient(spec, item)
+  if spec == item then return true end
+  if spec == "#log" then return item == "log" or item:match("_log$") ~= nil end
+  if spec == "#planks" then return item == "planks" or item:match("_planks$") ~= nil end
+  if spec == "#stone" then return item == "stone" or item == "cobblestone" end
+  if spec == "#wool" then return item:match("_wool$") ~= nil end
+  return false
+end
+
+local function findRecipe(name)
+  if type(name) ~= "string" then return nil end
+  local needle = name:lower()
+  for _, r in ipairs(recipes) do
+    if r.name:lower() == needle then return r end
+  end
+  for _, r in ipairs(recipes) do
+    if r.result:lower() == needle then return r end
+  end
+end
+
+local function recipeLine(r)
+  local parts = {}
+  for _, ing in ipairs(r.ingredients) do
+    parts[#parts + 1] = ing.name .. " x" .. ing.count
+  end
+  return r.name .. ": " .. table.concat(parts, " + ") .. " -> " .. r.result .. " x" .. r.count
+end
+
+local function craftRecipe(name, times)
+  times = toInt(times) or 1
+  if times <= 0 then return nil, "count must be > 0" end
+  local r = findRecipe(name)
+  if not r then return nil, "unknown recipe: " .. tostring(name) end
+  local snapshot = deepCopy(state.inv)
+  local function consume(spec, need)
+    for i = 1, state.inventorySize do
+      if need <= 0 then break end
+      local st = state.inv[i]
+      if st and matchIngredient(spec.name, st.name) then
+        local take = math.min(st.count, need)
+        st.count = st.count - take
+        need = need - take
+        if st.count <= 0 then state.inv[i] = nil end
+      end
+    end
+    return need
+  end
+  for _ = 1, times do
+    for _, ing in ipairs(r.ingredients) do
+      local left = consume(ing, ing.count)
+      if left > 0 then
+        state.inv = snapshot
+        return nil, "missing ingredient: " .. ing.name .. " (" .. left .. " short)"
+      end
+    end
+  end
+  local total = r.count * times
+  local added = invAdd(r.result, total, 0)
+  if added < total then
+    state.inv = snapshot
+    return nil, "inventory full"
+  end
+  return true, r.result, added
+end
+
+addRecipe("planks", "planks", 4, { { "#log", 1 } })
+addRecipe("stick", "stick", 4, { { "#planks", 2 } })
+addRecipe("crafting_table", "crafting_table", 1, { { "#planks", 4 } })
+addRecipe("chest", "chest", 1, { { "#planks", 8 } })
+addRecipe("furnace", "furnace", 1, { { "#stone", 8 } })
+addRecipe("torch", "torch", 4, { { "coal", 1 }, { "stick", 1 } })
+addRecipe("stone_pickaxe", "stone_pickaxe", 1, { { "#stone", 3 }, { "stick", 2 } })
+addRecipe("stone_axe", "stone_axe", 1, { { "#stone", 3 }, { "stick", 2 } })
+addRecipe("stone_shovel", "stone_shovel", 1, { { "#stone", 1 }, { "stick", 2 } })
+addRecipe("stone_sword", "stone_sword", 1, { { "#stone", 2 }, { "stick", 1 } })
+addRecipe("iron_pickaxe", "iron_pickaxe", 1, { { "iron_ingot", 3 }, { "stick", 2 } })
+addRecipe("diamond_pickaxe", "diamond_pickaxe", 1, { { "diamond", 3 }, { "stick", 2 } })
+
+function mods.craft(name, count)
+  return craftRecipe(name, count)
+end
+
+function mods.recipes()
+  return deepCopy(recipes)
+end
+
+function mods.recipeText()
+  local lines = {}
+  for _, r in ipairs(recipes) do lines[#lines + 1] = recipeLine(r) end
+  return table.concat(lines, "\n")
+end
+
+mods.crafting = {
+  add = function(name, ingredients, result, count)
+    return addRecipe(name, result, count, ingredients)
+  end,
+  craft = mods.craft,
+  list = mods.recipes,
+  text = mods.recipeText,
+  line = recipeLine,
+}
 
 -- ============================================================
 -- Tank API
@@ -2257,6 +2405,7 @@ local ROBOT_FLAT = {
   "compare", "drop", "suck", "equip", "unequip", "getEquipped",
   "equipOffhand", "unequipOffhand", "getOffhand", "getPosition",
   "setPosition", "getFacing", "getInventory", "give", "take", "clearInventory",
+  "craft", "recipes", "recipeText", "inventoryText",
 }
 
 local ROBOT_HIGH = {
@@ -2510,6 +2659,14 @@ local EXTENSION_ROWS = {
   { "mods.take(name[,count])", "", "从物品栏取出物品，返回实际取出数量。" },
   { "mods.clearInventory()", "", "清空物品栏。" },
   { "mods.getInventory([side])", "", "返回物品栏内容快照。" },
+  { "mods.inventoryText()", "", "返回物品栏的文本列表。" },
+  { "mods.craft(name[,count])", "", "按配方合成物品（从机器人物品栏扣除材料）。" },
+  { "mods.recipes()", "", "返回全部配方表。" },
+  { "mods.recipeText()", "", "返回全部配方的可读文本。" },
+  { "mods.crafting.add(name,ingredients,result[,count])", "", "注册/覆盖自定义配方；ingredients 为 { {名称,数量}, ... }，支持 #log/#planks/#stone/#wool。" },
+  { "mods.crafting.list()", "", "列出全部配方。" },
+  { "mods.crafting.text()", "", "配方文本列表。" },
+  { "mods.crafting.craft(name[,count])", "", "按配方合成物品。" },
   { "mods.equip(name[,maxDurability])", "", "装备工具。" },
   { "mods.unequip()", "", "卸下工具。" },
   { "mods.getEquipped()", "", "返回已装备工具名称与耐久。" },
@@ -2707,7 +2864,7 @@ function mods.listAPIs()
   for _, ns in ipairs({
     "robot", "drone", "mcu", "microcontroller", "world",
     "inventory_controller", "tank_controller", "navigation", "geolyzer",
-    "sign", "world_sensor", "motion_sensor",
+    "sign", "world_sensor", "motion_sensor", "crafting",
   }) do
     local t = mods[ns]
     if type(t) == "table" then
