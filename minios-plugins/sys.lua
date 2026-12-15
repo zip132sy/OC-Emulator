@@ -306,12 +306,16 @@ D.dirname=function(a)
   else W(d.."\n")end
 end
 
--- flash [file] - show EEPROM info, or write a file into the EEPROM
+-- flash [-q] [file] [label] - show EEPROM info, or write a file and set label
 D.flash=function(a)
   local ea=component.list("eeprom")()
   local e=ea and component.proxy(ea)
   if not e then W"ne\n"return end
-  local f=a:match("^%s*(%S+)")
+  local args={}
+  for w in (a or""):gmatch("%S+")do
+    if w~="-q"and w~="-f"then args[#args+1]=w end
+  end
+  local f=args[1]
   if not f then
     local code=""
     if e.get then
@@ -332,6 +336,17 @@ D.flash=function(a)
   if #d>4096 then W"big\n"return end
   if not e.set then W"ns\n"return end
   local ok,r,m=pcall(e.set,d)
-  if ok and r~=false then W"ok\n"
-  else W("er "..tostring(ok and m or r).."\n")end
+  if not(ok and r~=false)then W("er "..tostring(ok and m or r).."\n")return end
+  local label=#args>1 and table.concat(args," ",2)or nil
+  if label and label~=""then
+    if not e.setLabel then W"nl\n"return end
+    local lo,lr,le=pcall(e.setLabel,label)
+    if lo and lr~=false and lr~=nil then
+      W("ok "..tostring(lr).."\n")
+    else
+      W("le "..tostring(lo and le or lr).."\n")
+    end
+    return
+  end
+  W"ok\n"
 end
