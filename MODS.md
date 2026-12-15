@@ -1,6 +1,6 @@
 # Mods 统一组件（Robot / Drone / Microcontroller）
 
-> 本文档对应 `mods.lua`（v1.2.0），由 `oc-emulator.lua` 在启动时加载并注册为 `mods` 组件。Mods 设备还会注册原版组件名（`robot` / `drone` / `microcontroller`）与升级组件。
+> 本文档对应 `mods.lua`（v1.2.1），由 `oc-emulator.lua` 在启动时加载并注册为 `mods` 组件。Mods 设备还会注册原版组件名（`robot` / `drone` / `microcontroller`）与升级组件。
 
 ---
 
@@ -364,6 +364,8 @@ print(mods.getVersion())
 | `mods.world.setBlock(x,y,z,name[,meta])` | 放置 / 移除方块。 |
 | `mods.world.getBlock(x,y,z)` | 方块名称与 meta。 |
 | `mods.world.removeBlock(x,y,z)` | 移除方块。 |
+| `mods.world.addWaypoint(x,y,z[,label])` | 放置带标签的路径点方块（`navigation.findWaypoints` 可读取）。 |
+| `mods.world.removeWaypoint(x,y,z)` | 移除路径点方块。 |
 | `mods.world.setFluid(x,y,z,fluid[,amount[,capacity]])` | 放置液体。 |
 | `mods.world.getFluid(x,y,z)` | 液体名称、数量、容量。 |
 | `mods.world.setChest(x,y,z[,size])` | 创建容器。 |
@@ -483,6 +485,7 @@ component.sign.setValue("hello")
 | `mods.world.setBlock(x,y,z,name[,meta])` | 放置方块；name 为 `"air"`/`nil` 时移除 |
 | `mods.world.getBlock(x,y,z)` | 读取方块名称与 meta |
 | `mods.world.removeBlock(x,y,z)` | 移除方块 |
+| `mods.world.addWaypoint(x,y,z[,label])` / `removeWaypoint` | 放置 / 移除带标签的路径点方块 |
 | `mods.world.setFluid(x,y,z,fluid[,amount[,capacity]])` | 放置液体 |
 | `mods.world.getFluid(x,y,z)` | 读取液体名称/数量/容量 |
 | `mods.world.setChest(x,y,z[,size])` | 创建容器 |
@@ -492,6 +495,7 @@ component.sign.setValue("hello")
 | `mods.world.addEntity(x,y,z[,name])` / `removeEntity` | 实体标记 |
 | `mods.world.clear()` / `stats()` / `dump()` | 清空 / 统计 / 导出 |
 | `mods.setBlock/getBlock/removeBlock/clearWorld` | 顶层快捷方式 |
+| `mods.addWaypoint/removeWaypoint` | 路径点的顶层快捷方式 |
 
 ### 6.4 状态与诊断
 

@@ -24,7 +24,7 @@ local mods = {}
 -- Device state (populated in resetState below)
 local state
 
-local VERSION = "1.2.0"
+local VERSION = "1.2.1"
 mods.type = "mods"
 mods.tier = 3
 mods.version = VERSION
@@ -1612,6 +1612,26 @@ function mods.world.removeBlock(x, y, z)
   return true
 end
 
+-- Waypoints are world blocks named "waypoint" plus an optional label;
+-- navigation.findWaypoints() reports them with relative offsets.
+function mods.world.addWaypoint(x, y, z, label)
+  local ok, err = mods.world.setBlock(x, y, z, "waypoint")
+  if not ok then return nil, err end
+  local b = world.blocks[posKey(toInt(x), toInt(y), toInt(z))]
+  if b then
+    if type(label) == "string" and label ~= "" then
+      b.label = label:sub(1, 32)
+    else
+      b.label = "waypoint"
+    end
+  end
+  return true
+end
+
+function mods.world.removeWaypoint(x, y, z)
+  return mods.world.removeBlock(x, y, z)
+end
+
 function mods.world.setFluid(x, y, z, fluid, amount, capacity)
   x, y, z = toInt(x), toInt(y), toInt(z)
   if not x or not y or not z then return nil, "x, y, z expected" end
@@ -1769,6 +1789,14 @@ end
 
 function mods.removeBlock(x, y, z)
   return mods.world.removeBlock(x, y, z)
+end
+
+function mods.addWaypoint(x, y, z, label)
+  return mods.world.addWaypoint(x, y, z, label)
+end
+
+function mods.removeWaypoint(x, y, z)
+  return mods.world.removeWaypoint(x, y, z)
 end
 
 function mods.clearWorld()
@@ -2691,6 +2719,8 @@ local EXTENSION_ROWS = {
   { "mods.world.setBlock(x,y,z,name[,meta])", "", "放置/移除方块。" },
   { "mods.world.getBlock(x,y,z)", "", "读取方块名称与 meta。" },
   { "mods.world.removeBlock(x,y,z)", "", "移除方块。" },
+  { "mods.world.addWaypoint(x,y,z[,label])", "", "放置带标签的路径点方块，navigation.findWaypoints 可读取。" },
+  { "mods.world.removeWaypoint(x,y,z)", "", "移除路径点方块。" },
   { "mods.world.setFluid(x,y,z,fluid[,amount[,capacity]])", "", "放置液体方块。" },
   { "mods.world.getFluid(x,y,z)", "", "读取液体名称、数量、容量。" },
   { "mods.world.setChest(x,y,z[,size])", "", "在指定位置创建容器。" },
@@ -2705,6 +2735,8 @@ local EXTENSION_ROWS = {
   { "mods.setBlock(...)", "", "mods.world.setBlock 的快捷方式。" },
   { "mods.getBlock(...)", "", "mods.world.getBlock 的快捷方式。" },
   { "mods.removeBlock(...)", "", "mods.world.removeBlock 的快捷方式。" },
+  { "mods.addWaypoint(...)", "", "mods.world.addWaypoint 的快捷方式。" },
+  { "mods.removeWaypoint(...)", "", "mods.world.removeWaypoint 的快捷方式。" },
   { "mods.clearWorld()", "", "mods.world.clear 的快捷方式。" },
   { "mods.getStatusText()", "", "读取状态文本。" },
   { "mods.setStatusText(value)", "", "设置状态文本。" },
