@@ -10,7 +10,7 @@
 --   pkg installed           list installed packages with versions
 --   pkg outdated            list installed packages with newer versions
 --   pkg upgrade [name...]   update outdated packages (all when no name given)
---   pkg update              refresh the cached index and check for updates
+--   pkg update              refresh index and install all available updates
 local it=fd("internet")
 local BASES={
   "https://raw.githubusercontent.com/zip132sy/minios-packages/main/",
@@ -35,10 +35,17 @@ local function rd(h)
   return table.concat(t)
 end
 
-local function dl(path)
+local function stamp()
+  local t=type(os)=="table"and os.time and os.time()
+  return tostring(t or math.floor(computer.uptime()*1000))
+end
+
+local function dl(path,ver)
   if not it then return nil end
+  local q=(ver and("?v="..tostring(ver)))or""
+  local hdrs={["Cache-Control"]="no-cache",["Pragma"]="no-cache"}
   for _,b in ipairs(BASES)do
-    local h=it.request(b..path)
+    local h=it.request(b..path..q,nil,hdrs)
     if h then
       local good=true
       if h.response then
@@ -69,7 +76,7 @@ local function index(refresh)
     if cached then INDEX=parseIndex(cached) end
     if INDEX then return INDEX end
   end
-  local txt=dl("index.lua")
+  local txt=dl("index.lua","i"..stamp())
   if not txt then return nil end
   if not fs.isDirectory("/packages")then fs.makeDirectory("/packages")end
   V(IDX_PATH,txt)
@@ -224,17 +231,30 @@ local function resolve(n,idx,order,mark,stack)
   return true
 end
 
+local function loadFile(path)
+  local src=R(path)
+  if not src then return false end
+  local f=load(src,path)
+  if not f then return false end
+  local ok=pcall(f)
+  return ok
+end
+
 local function installOne(n,e)
-  local d=dl(e.file or("pkgs/"..n..".lua"))
+  local d=dl(e.file or("pkgs/"..n..".lua"),tostring(e.ver or"").."-"..stamp())
   if not d then W(n.." failed\n")return false end
-  if V("/packages/"..n..".lua",d) then
-    writeVer(n,e)
-    W(n.." ok\n")
-    pcall(lf,"/packages/"..n..".lua")
-    return true
+  local path="/packages/"..n..".lua"
+  local old=R(path)
+  if not V(path,d) then W(n.." ro\n")return false end
+  if not loadFile(path) then
+    if old then V(path,old)loadFile(path)
+    else pcall(fs.remove,path)end
+    W(n.." bad\n")
+    return false
   end
-  W(n.." ro\n")
-  return false
+  writeVer(n,e)
+  W(n.." ok\n")
+  return true
 end
 
 local function ask(q)
@@ -382,11 +402,14 @@ D.pkg=function(a)
     return
   end
   if sub=="update"then
-    if index(true)then
-      W"ok\n"
-      local us=checkUpdates(INDEX)
-      if #us==0 then W"up to date\n"else printUpdates(us)end
-    elseif it then W"nf\n"else W"nw\n"end
+    if not it then W"nw\n"return end
+    local idx=index(true)
+    if not idx then W"nf\n"return end
+    W"ok\n"
+    local us=checkUpdates(idx)
+    if #us==0 then W"up to date\n"return end
+    printUpdates(us)
+    for _,u in ipairs(us)do installOne(u.name,idx[u.name])end
     return
   end
   if sub=="upgrade"or sub=="up"then
