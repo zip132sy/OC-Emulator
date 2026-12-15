@@ -805,6 +805,19 @@ async function handlePrivateMessages(peerParam, url, request, env, me, isPost) {
   });
 }
 
+async function serveAsset(request, env, assetPath) {
+  if (!env.ASSETS) return null;
+  const url = new URL(request.url);
+  url.pathname = assetPath;
+  url.search = '';
+  const response = await env.ASSETS.fetch(new Request(url.toString(), {
+    method: 'GET',
+    headers: request.headers,
+  }));
+  if (!response || response.status === 404) return null;
+  return response;
+}
+
 async function route(request, env) {
   const url = new URL(request.url);
   let path = url.pathname.replace(/\/+$/, '') || '/';
@@ -813,6 +826,14 @@ async function route(request, env) {
   const method = request.method.toUpperCase();
 
   if (method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+
+  // Web UI static assets (served from ./public through the ASSETS binding).
+  const STATIC_PATHS = new Set(['/', '/index.html', '/app.js', '/style.css', '/markdown.js']);
+  if (method === 'GET' && STATIC_PATHS.has(path)) {
+    const asset = await serveAsset(request, env, path === '/' ? '/index.html' : path);
+    if (asset) return asset;
+  }
+
   if ((path === '/' || path === '/health') && method === 'GET') {
     return json({ ok: true, service: 'minios-chat', now: Date.now() });
   }
