@@ -15,11 +15,17 @@ const nav = $('#nav');
 const pill = $('#account-pill');
 const modalRoot = $('#modal-root');
 
+function normRole(role) {
+  return ['User', 'Admin', 'Owner'].includes(role) ? role : 'User';
+}
+
 function loadSession() {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     const s = raw ? JSON.parse(raw) : null;
-    if (s && s.uid && s.token) return s;
+    if (s && s.uid && s.token) {
+      return { uid: s.uid, username: s.username, role: normRole(s.role), token: s.token };
+    }
   } catch { /* ignore */ }
   return null;
 }
@@ -38,6 +44,19 @@ const state = {
   posts: [],
   modal: null,
   authModal: null,
+  setupStatus: null,
+  feedLoading: false,
+  admin: {
+    tab: 'users',
+    stats: null,
+    users: [],
+    posts: [],
+    comments: [],
+    userQuery: '',
+    postQuery: '',
+    commentQuery: '',
+    loading: false,
+  },
   chatTab: 'private',
   chats: [],
   groups: [],
@@ -122,8 +141,22 @@ function errorText(err) {
 
 function isLoggedIn() { return !!(state.user && state.user.token); }
 
+function hasAdminRole() {
+  return isLoggedIn() && ['Admin', 'Owner'].includes(normRole(state.user.role));
+}
+
+function rolePlate(role, extra = '') {
+  const r = normRole(role);
+  return `<span class="role-plate ${r}${extra ? ' ' + extra : ''}" title="${r} 组">${r}</span>`;
+}
+
 function applySession(data) {
-  state.user = { uid: data.uid, username: data.username, token: data.token };
+  state.user = {
+    uid: data.uid,
+    username: data.username,
+    role: normRole(data.role),
+    token: data.token,
+  };
   saveSession(state.user);
   updateChrome();
 }
@@ -150,11 +183,13 @@ function updateChrome() {
     ['blocks', '黑名单'],
     ['account', '账号'],
   ];
+  if (hasAdminRole()) items.push(['admin', '后台']);
   nav.innerHTML = items.map(([key, label], idx) =>
     `<button class="nav-btn ${state.view === key ? 'active' : ''}" data-view="${key}"><span class="nav-num">0${idx + 1}</span>${label}</button>`
   ).join('');
   if (isLoggedIn()) {
-    pill.innerHTML = `<button class="account-chip" id="pill-account" title="账号设置">${avatarHtml(state.user.username, 'sm')}<span><span class="chip-name">${esc(state.user.username)}</span><span class="uid">${esc(state.user.uid)}</span></span></button><button class="icon-btn" id="pill-logout" title="退出登录" aria-label="退出登录">↪</button>`;
+    const role = normRole(state.user.role);
+    pill.innerHTML = `<button class="account-chip" id="pill-account" title="账号设置">${avatarHtml(state.user.username, 'sm')}<span class="chip-text"><span class="chip-line"><span class="chip-name">${esc(state.user.username)}</span>${rolePlate(role, 'sm')}</span><span class="uid">${esc(state.user.uid)}</span></span></button><button class="icon-btn" id="pill-logout" title="退出登录" aria-label="退出登录">↪</button>`;
     $('#pill-account').onclick = () => setView('account');
     $('#pill-logout').onclick = () => logoutUser();
   } else {
@@ -175,28 +210,52 @@ async function refreshView() {
   try {
     if (state.view === 'feed') {
       if (!isLoggedIn() && state.feedScope !== 'all' && state.feedScope !== 'public') state.feedScope = 'all';
+      if (!state.posts.length) {
+        state.feedLoading = true;
+        renderFeed();
+      }
       await loadFeed();
+      state.feedLoading = false;
       renderFeed();
     } else if (state.view === 'chats') {
       if (!isLoggedIn()) return renderGate('登录后可以查看私聊和群聊');
+      renderLoading('CHAT / PRIVATE & GROUPS', '聊天<em>室</em>', '正在加载私聊和群聊...');
       await Promise.all([loadChats(), loadGroups()]);
       renderChats();
       startPolling();
     } else if (state.view === 'friends') {
       if (!isLoggedIn()) return renderGate('登录后可以管理好友');
+      renderLoading('SOCIAL GRAPH / FRIENDS', '好友<em>名单</em>', '正在加载好友列表...');
       await loadFriends();
       renderFriends();
     } else if (state.view === 'blocks') {
       if (!isLoggedIn()) return renderGate('登录后可以管理黑名单');
+      renderLoading('SAFETY / BLACKLIST', '黑名<em>单</em>', '正在加载黑名单...');
       await loadBlocks();
       renderBlocks();
     } else if (state.view === 'account') {
-      if (isLoggedIn()) await loadProfile();
+      if (isLoggedIn()) {
+        renderLoading('ACCOUNT / PROFILE', '我的<em>账号</em>', '正在加载账号信息...');
+        await Promise.all([loadProfile(), loadSetupStatus()]);
+      }
       renderAccount();
+    } else if (state.view === 'admin') {
+      if (!isLoggedIn()) return renderGate('登录后可以进入管理后台');
+      if (!hasAdminRole()) return renderForbidden('需要 Admin 或 Owner 组权限才能进入管理后台');
+      renderLoading('ADMIN CONSOLE / MODERATION', '管理<em>后台</em>', '正在加载后台数据...');
+      await loadAdminData();
+      renderAdmin();
     }
   } catch (e) {
+    state.feedLoading = false;
     toast(errorText(e), 'error');
   }
+}
+
+function renderLoading(kicker, title, text) {
+  main.onclick = null;
+  main.innerHTML = `<div class="page-head"><div><div class="kicker">${kicker}</div><h1>${title}</h1><p>${text}</p></div></div>
+    <div class="card empty loading-card"><span class="spinner"></span>加载中...</div>`;
 }
 
 function renderGate(message) {
@@ -206,6 +265,16 @@ function renderGate(message) {
     <h2>需要登录</h2>
     <p>${esc(message)}</p>
     <button class="btn primary" data-open-auth="login">登录 / 注册</button>
+  </div>`;
+}
+
+function renderForbidden(message) {
+  main.onclick = null;
+  main.innerHTML = `<div class="card gate">
+    <div class="kicker" style="margin-bottom:8px">PERMISSION DENIED</div>
+    <h2>权限不足</h2>
+    <p>${esc(message)}</p>
+    <button class="btn primary" onclick="window.location.reload()">刷新权限</button>
   </div>`;
 }
 
@@ -347,7 +416,7 @@ function postCardHtml(p) {
     <div class="post-head">
       ${avatarHtml(p.username)}
       <div class="grow">
-        <div class="post-author">${esc(p.username)} <span class="uid">${esc(p.uid)}</span></div>
+        <div class="post-author">${esc(p.username)} ${rolePlate(p.role)} <span class="uid">${esc(p.uid)}</span></div>
         <div class="post-meta">
           <span class="badge ${p.visibility === 'friends' ? 'friends' : 'public'}">${vis}</span>
           <span>${fmtTime(p.created_at)}</span>
@@ -364,6 +433,10 @@ function postCardHtml(p) {
 }
 
 function postsHtml() {
+  if (state.feedLoading) {
+    return `<div class="card post skeleton-card"><div class="skeleton sk-avatar"></div><div class="grow"><div class="skeleton sk-line w40"></div><div class="skeleton sk-line w70"></div><div class="skeleton sk-line w90"></div></div></div>
+      <div class="card post skeleton-card"><div class="skeleton sk-avatar"></div><div class="grow"><div class="skeleton sk-line w35"></div><div class="skeleton sk-line w80"></div><div class="skeleton sk-line w60"></div></div></div>`;
+  }
   if (!state.posts.length) {
     return `<div class="card empty">${isLoggedIn() ? '还没有动态，来发布第一条吧。' : '还没有全服动态。登录后可以发布 Markdown 动态。'}</div>`;
   }
@@ -377,7 +450,7 @@ function railHtml() {
         <div class="rail-account">
           ${avatarHtml(state.user.username)}
           <div class="grow">
-            <div class="name">${esc(state.user.username)}</div>
+            <div class="name">${esc(state.user.username)} ${rolePlate(state.user.role)}</div>
             <div class="uid">UID ${esc(state.user.uid)}</div>
           </div>
         </div>
@@ -481,7 +554,10 @@ function renderFeed() {
   $$('#main [data-scope]').forEach((b) => {
     b.onclick = async () => {
       state.feedScope = b.dataset.scope;
+      state.feedLoading = true;
+      renderFeed();
       await loadFeed();
+      state.feedLoading = false;
       renderFeed();
     };
   });
@@ -491,7 +567,10 @@ function renderFeed() {
   if ($('#rail-mine-btn')) {
     $('#rail-mine-btn').onclick = async () => {
       state.feedScope = 'mine';
+      state.feedLoading = true;
+      renderFeed();
       await loadFeed();
+      state.feedLoading = false;
       renderFeed();
     };
   }
@@ -584,7 +663,7 @@ function renderPostModal() {
   const vis = post.visibility === 'friends' ? '好友可见' : '全服可见';
   const commentHtml = comments.length
     ? comments.map((c) => `<div class="comment">
-        <div class="comment-head"><strong>${esc(c.username)}</strong><span class="uid">${esc(c.uid)}</span><span class="muted">${fmtTime(c.created_at)}</span></div>
+        <div class="comment-head"><strong>${esc(c.username)}</strong>${rolePlate(c.role)}<span class="uid">${esc(c.uid)}</span><span class="muted">${fmtTime(c.created_at)}</span></div>
         <div class="md">${renderMarkdown(c.content)}</div>
       </div>`).join('')
     : `<div class="empty">还没有评论</div>`;
@@ -606,7 +685,7 @@ function renderPostModal() {
         <div class="post-head">
           ${avatarHtml(post.username)}
           <div class="grow">
-            <div class="post-author">${esc(post.username)} <span class="uid">${esc(post.uid)}</span></div>
+            <div class="post-author">${esc(post.username)} ${rolePlate(post.role)} <span class="uid">${esc(post.uid)}</span></div>
             <div class="post-meta"><span class="badge ${post.visibility === 'friends' ? 'friends' : 'public'}">${vis}</span><span>${fmtTime(post.created_at)}</span>${post.mine ? '<span class="badge mine">我的</span>' : ''}</div>
           </div>
         </div>
@@ -714,7 +793,7 @@ function chatListHtml() {
   if (state.chatTab === 'private') {
     if (!state.chats.length) return `<div class="empty">暂无私聊会话</div>`;
     return state.chats.map((c) => `<button class="chat-item ${state.activeChat.uid === c.uid ? 'active' : ''}" data-chat-uid="${esc(c.uid)}" data-chat-name="${esc(c.username)}">
-      <div class="chat-item-title"><span>${esc(c.username)}</span>${Number(c.unread) > 0 ? `<span class="badge new">${Number(c.unread)} 新</span>` : ''}</div>
+      <div class="chat-item-title"><span>${esc(c.username)} ${rolePlate(c.role, 'sm')}</span>${Number(c.unread) > 0 ? `<span class="badge new">${Number(c.unread)} 新</span>` : ''}</div>
       <div class="chat-item-sub">${esc(c.uid)} · ${esc(c.last_message || '')}</div>
     </button>`).join('');
   }
@@ -728,7 +807,7 @@ function chatListHtml() {
 function messagesHtml(list) {
   if (!list || !list.length) return `<div class="empty">还没有消息，发送第一条吧。</div>`;
   return list.map((m) => `<div class="msg ${m.mine ? 'mine' : ''}">
-    <div class="msg-head"><span>${m.mine ? '我' : esc(m.username || m.uid || '')}</span><span>${fmtTime(m.created_at)}</span></div>
+    <div class="msg-head"><span>${m.mine ? '我' : esc(m.username || m.uid || '')}</span>${rolePlate(m.role, 'sm')}<span>${fmtTime(m.created_at)}</span></div>
     <div class="md">${renderMarkdown(m.content)}</div>
   </div>`).join('');
 }
@@ -748,7 +827,7 @@ function chatPanelHtml() {
   }
   if (!state.activeGroup.id) return `<div class="chat-empty">选择一个群聊，或在左侧创建新群</div>`;
   const chips = state.activeGroup.members.length
-    ? state.activeGroup.members.map((m) => `<span class="chip">${esc(m.username)}${m.role === 'owner' ? ' (群主)' : ''} <span class="uid">${esc(m.uid)}</span></span>`).join('')
+    ? state.activeGroup.members.map((m) => `<span class="chip">${esc(m.username)} ${rolePlate(m.user_role, 'sm')}${m.role === 'owner' ? ' (群主)' : ''} <span class="uid">${esc(m.uid)}</span></span>`).join('')
     : `<span class="hint">暂无成员信息</span>`;
   return `<div class="chat-head">
       <div><span class="title">${esc(state.activeGroup.name)}</span> <span class="uid">#${Number(state.activeGroup.id)}</span></div>
@@ -1025,13 +1104,13 @@ function renderFriends() {
       searchHtml = `<div class="empty" style="margin-top:12px">没有找到用户</div>`;
     } else {
       searchHtml = `<div class="search-results list">${state.friendSearchUsers.map((u) => `<div class="list-item">
-        <div class="who"><div class="name">${esc(u.username)}</div><div class="uid">${esc(u.uid)}</div></div>
+        <div class="who"><div class="name">${esc(u.username)} ${rolePlate(u.role)}</div><div class="uid">${esc(u.uid)}</div></div>
         <button class="btn primary sm" data-add-friend="${esc(u.uid)}">加好友</button>
       </div>`).join('')}</div>`;
     }
   }
   const friendItem = (u, action, label, cls = '') => `<div class="list-item">
-      <div class="who"><div class="name">${esc(u.username)}</div><div class="uid">${esc(u.uid)}</div></div>
+      <div class="who"><div class="name">${esc(u.username)} ${rolePlate(u.role)}</div><div class="uid">${esc(u.uid)}</div></div>
       <button class="btn sm ${cls}" data-friend-action="${action}" data-uid="${esc(u.uid)}">${label}</button>
     </div>`;
   main.innerHTML = `<div class="page-head">
@@ -1058,7 +1137,7 @@ function renderFriends() {
       <section class="card panel">
         <h3>收到的申请 (${incoming.length})</h3>
         <div class="list">${incoming.length ? incoming.map((r) => `<div class="list-item">
-          <div class="who"><div class="name">${esc(r.username)}</div><div class="uid">${esc(r.uid)}</div></div>
+          <div class="who"><div class="name">${esc(r.username)} ${rolePlate(r.role)}</div><div class="uid">${esc(r.uid)}</div></div>
           <div class="row"><button class="btn primary sm" data-friend-action="accept" data-uid="${esc(r.uid)}">接受</button><button class="btn danger sm" data-friend-action="reject" data-uid="${esc(r.uid)}">拒绝</button></div>
         </div>`).join('') : '<div class="empty">没有待处理的申请</div>'}</div>
       </section>
@@ -1115,7 +1194,7 @@ function renderBlocks() {
   if (state.blockSearchUsers !== null) {
     if (!state.blockSearchUsers.length) searchHtml = `<div class="empty" style="margin-top:12px">没有找到用户</div>`;
     else searchHtml = `<div class="search-results list">${state.blockSearchUsers.map((u) => `<div class="list-item">
-      <div class="who"><div class="name">${esc(u.username)}</div><div class="uid">${esc(u.uid)}</div></div>
+      <div class="who"><div class="name">${esc(u.username)} ${rolePlate(u.role)}</div><div class="uid">${esc(u.uid)}</div></div>
       <button class="btn danger sm" data-block-add="${esc(u.uid)}">拉黑</button>
     </div>`).join('')}</div>`;
   }
@@ -1139,7 +1218,7 @@ function renderBlocks() {
       <section class="card panel">
         <h3>黑名单 (${state.blocks.length})</h3>
         <div class="list">${state.blocks.length ? state.blocks.map((b) => `<div class="list-item">
-          <div class="who"><div class="name">${esc(b.username)}</div><div class="uid">${esc(b.uid)}</div></div>
+          <div class="who"><div class="name">${esc(b.username)} ${rolePlate(b.role)}</div><div class="uid">${esc(b.uid)}</div></div>
           <button class="btn sm" data-unblock="${esc(b.uid)}">解除拉黑</button>
         </div>`).join('') : '<div class="empty">黑名单为空</div>'}</div>
       </section>
@@ -1181,7 +1260,25 @@ function renderBlocks() {
 
 // ---------- account ----------
 async function loadProfile() {
-  state.profile = await api('/me');
+  const d = await api('/me');
+  state.profile = d;
+  if (state.user && d.role) {
+    const role = normRole(d.role);
+    if (state.user.role !== role || state.user.username !== d.username) {
+      state.user.role = role;
+      state.user.username = d.username;
+      saveSession(state.user);
+      updateChrome();
+    }
+  }
+}
+
+async function loadSetupStatus() {
+  try {
+    state.setupStatus = await api('/setup/status');
+  } catch {
+    state.setupStatus = null;
+  }
 }
 
 function renderAccount() {
@@ -1221,7 +1318,20 @@ function renderAccount() {
     return;
   }
 
-  const p = state.profile || { uid: state.user.uid, username: state.user.username, friends: 0, pending_friends: 0, blocks: 0 };
+  const p = state.profile || { uid: state.user.uid, username: state.user.username, role: state.user.role, friends: 0, pending_friends: 0, blocks: 0 };
+  const role = normRole(p.role);
+  const needsOwner = state.setupStatus && state.setupStatus.needs_owner && state.setupStatus.owner_code_configured;
+  const ownerCard = needsOwner
+    ? `<section class="card panel owner-card">
+        <div class="kicker">OWNER SETUP / ONE-TIME</div>
+        <h3 style="margin:6px 0 4px">激活 Owner 组</h3>
+        <p class="hint">当前还没有 Owner。输入 Owner 激活码，将当前账号提升为 Owner，即可在后台调整其他用户的 User / Admin / Owner 铭牌。</p>
+        <form id="owner-claim-form" class="row" style="margin-top:10px">
+          <input id="owner-code" class="input grow" placeholder="Owner 激活码">
+          <button class="btn primary" type="submit">激活 Owner</button>
+        </form>
+      </section>`
+    : '';
   main.innerHTML = `<div class="page-head">
       <div>
         <div class="kicker">ACCOUNT / PROFILE</div>
@@ -1229,12 +1339,13 @@ function renderAccount() {
         <p>账号名唯一；UID 唯一且不可修改，可用于忘记账号名时的辅助登录。</p>
       </div>
     </div>
+    <div class="account-stack">
     <section class="card panel account-card">
       <div class="account-head">
         ${avatarHtml(p.username, 'lg')}
         <div>
-          <h2>${esc(p.username)}</h2>
-          <div class="uid">UID: ${esc(p.uid)}</div>
+          <h2>${esc(p.username)} ${rolePlate(role)}</h2>
+          <div class="uid">UID: ${esc(p.uid)} · ${role} 组</div>
         </div>
       </div>
       <div class="profile-stats">
@@ -1246,11 +1357,14 @@ function renderAccount() {
         <input id="rename-input" class="input grow" maxlength="32" value="${esc(p.username)}" placeholder="新账号名">
         <button class="btn" type="submit">修改账号名</button>
       </form>
-      <p class="hint" style="margin-top:9px">账号名唯一且区分大小写冲突；修改后需使用新账号名登录，UID 保持不变。</p>
+      <p class="hint" style="margin-top:9px">账号名唯一且不区分大小写重复；修改后需使用新账号名登录，UID 保持不变。</p>
       <div class="row" style="margin-top:14px">
+        ${hasAdminRole() ? '<button class="btn sun" id="account-admin-btn">进入管理后台</button>' : ''}
         <button class="btn danger" id="account-logout">退出登录</button>
       </div>
-    </section>`;
+    </section>
+    ${ownerCard}
+    </div>`;
   $('#rename-form').onsubmit = async (e) => {
     e.preventDefault();
     const username = ($('#rename-input').value || '').trim();
@@ -1266,6 +1380,239 @@ function renderAccount() {
     } catch (err) { toast(errorText(err), 'error'); }
   };
   $('#account-logout').onclick = () => logoutUser();
+  if ($('#account-admin-btn')) $('#account-admin-btn').onclick = () => setView('admin');
+  if ($('#owner-claim-form')) {
+    $('#owner-claim-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const code = ($('#owner-code').value || '').trim();
+      if (!code) { toast('请输入 Owner 激活码', 'warn'); return; }
+      try {
+        const d = await api('/admin/claim-owner', { method: 'POST', body: { code } });
+        state.user.role = normRole(d.role);
+        saveSession(state.user);
+        updateChrome();
+        await Promise.all([loadProfile(), loadSetupStatus()]);
+        renderAccount();
+        toast('已激活 Owner 组，管理后台已解锁', 'success', 4000);
+      } catch (err) { toast(errorText(err), 'error'); }
+    };
+  }
+}
+
+// ---------- admin console ----------
+async function loadAdminTab() {
+  const admin = state.admin;
+  try {
+    if (admin.tab === 'users') {
+      const q = admin.userQuery ? '&q=' + encodeURIComponent(admin.userQuery) : '';
+      const d = await api('/admin/users?limit=100' + q);
+      admin.users = d.users || [];
+    } else if (admin.tab === 'posts') {
+      const q = admin.postQuery ? '&q=' + encodeURIComponent(admin.postQuery) : '';
+      const d = await api('/admin/posts?limit=100' + q);
+      admin.posts = d.posts || [];
+    } else {
+      const q = admin.commentQuery ? '&q=' + encodeURIComponent(admin.commentQuery) : '';
+      const d = await api('/admin/comments?limit=100' + q);
+      admin.comments = d.comments || [];
+    }
+  } catch (e) {
+    toast(errorText(e), 'error');
+  }
+}
+
+async function loadAdminData() {
+  const admin = state.admin;
+  admin.loading = true;
+  try {
+    const [statsResp] = await Promise.all([api('/admin/stats'), loadAdminTab()]);
+    admin.stats = statsResp.stats || null;
+  } catch (e) {
+    toast(errorText(e), 'error');
+  } finally {
+    admin.loading = false;
+  }
+}
+
+function adminUserRow(u) {
+  const isOwner = normRole(state.user.role) === 'Owner';
+  const isSelf = u.uid === state.user.uid;
+  const role = normRole(u.role);
+  let actions;
+  if (isOwner && !isSelf) {
+    actions = ['User', 'Admin', 'Owner'].map((r) =>
+      `<button class="btn sm ${r === role ? 'sun active' : ''}" data-admin-role="${esc(u.uid)}" data-role="${r}">${r}</button>`
+    ).join('');
+  } else if (isSelf) {
+    actions = `<span class="hint">当前账号 · ${role}</span>`;
+  } else {
+    actions = `<span class="hint">仅 Owner 可调整铭牌</span>`;
+  }
+  return `<div class="admin-row">
+    <div class="who admin-who">
+      ${avatarHtml(u.username, 'sm')}
+      <div>
+        <div class="name">${esc(u.username)} ${rolePlate(role)}</div>
+        <div class="uid">${esc(u.uid)} · 注册 ${fmtTime(u.created_at)}</div>
+        <div class="hint">动态 ${Number(u.posts) || 0} · 评论 ${Number(u.comments) || 0} · 好友 ${Number(u.friends) || 0}</div>
+      </div>
+    </div>
+    <div class="admin-actions">${actions}</div>
+  </div>`;
+}
+
+function adminTabHtml() {
+  const admin = state.admin;
+  if (admin.tab === 'users') {
+    return `<div class="row" style="margin-bottom:12px">
+        <form id="admin-user-search" class="row grow">
+          <input id="admin-user-q" class="input grow" placeholder="搜索账号名或 UID" value="${esc(admin.userQuery)}">
+          <button class="btn primary sm" type="submit">搜索</button>
+        </form>
+      </div>
+      <div class="list">${admin.users.length ? admin.users.map(adminUserRow).join('') : '<div class="empty">没有用户</div>'}</div>`;
+  }
+  if (admin.tab === 'posts') {
+    return `<form id="admin-post-search" class="row" style="margin-bottom:12px">
+        <input id="admin-post-q" class="input grow" placeholder="搜索动态内容、账号名或 UID" value="${esc(admin.postQuery)}">
+        <button class="btn primary sm" type="submit">搜索</button>
+      </form>
+      <div class="list">${admin.posts.length ? admin.posts.map((p) => `<div class="admin-row">
+        <div class="grow">
+          <div class="admin-row-head">
+            <strong>${esc(p.username)}</strong> ${rolePlate(p.role)} <span class="uid">${esc(p.uid)}</span>
+            <span class="badge ${p.visibility === 'friends' ? 'friends' : 'public'}">${p.visibility === 'friends' ? '好友可见' : '全服可见'}</span>
+            <span class="hint">#${Number(p.id)} · ${fmtTime(p.created_at)}</span>
+          </div>
+          <div class="md admin-content">${renderMarkdown(p.content)}</div>
+          <div class="hint">赞 ${Number(p.like_count) || 0} · 评论 ${Number(p.comment_count) || 0}</div>
+        </div>
+        <div class="admin-actions"><button class="btn danger sm" data-admin-delete-post="${Number(p.id)}">删除动态</button></div>
+      </div>`).join('') : '<div class="empty">没有动态</div>'}</div>`;
+  }
+  return `<form id="admin-comment-search" class="row" style="margin-bottom:12px">
+      <input id="admin-comment-q" class="input grow" placeholder="搜索评论内容、账号名或 UID" value="${esc(admin.commentQuery)}">
+      <button class="btn primary sm" type="submit">搜索</button>
+    </form>
+    <div class="list">${admin.comments.length ? admin.comments.map((c) => `<div class="admin-row">
+      <div class="grow">
+        <div class="admin-row-head">
+          <strong>${esc(c.username)}</strong> ${rolePlate(c.role)} <span class="uid">${esc(c.uid)}</span>
+          <span class="hint">评论 #${Number(c.id)} · 动态 #${Number(c.post_id)} · ${fmtTime(c.created_at)}</span>
+        </div>
+        <div class="md admin-content">${renderMarkdown(c.content)}</div>
+      </div>
+      <div class="admin-actions"><button class="btn danger sm" data-admin-delete-comment="${Number(c.id)}">删除评论</button></div>
+    </div>`).join('') : '<div class="empty">没有评论</div>'}</div>`;
+}
+
+function renderAdmin() {
+  main.onclick = null;
+  if (!hasAdminRole()) { renderForbidden('需要 Admin 或 Owner 组权限才能进入管理后台'); return; }
+  const admin = state.admin;
+  const s = admin.stats || {};
+  const statCard = (num, label) => `<div class="admin-stat"><b>${Number(num) || 0}</b><span>${label}</span></div>`;
+  main.innerHTML = `<div class="page-head">
+      <div>
+        <div class="kicker">ADMIN CONSOLE / ${normRole(state.user.role)} PLATE</div>
+        <h1>管理<em>后台</em></h1>
+        <p>查看站点统计、调整用户铭牌，并处理动态与评论。</p>
+      </div>
+      <div class="row">
+        ${rolePlate(state.user.role)}
+        <button class="btn ghost sm" id="admin-refresh">刷新</button>
+      </div>
+    </div>
+    <div class="admin-stats">
+      ${statCard(s.users, '用户')}
+      ${statCard(s.posts, '动态')}
+      ${statCard(s.comments, '评论')}
+      ${statCard(s.likes, '点赞')}
+      ${statCard(s.groups, '群聊')}
+      ${statCard(s.private_messages, '私信')}
+      ${statCard(s.group_messages, '群消息')}
+      ${statCard(s.friendships, '好友关系')}
+    </div>
+    <div class="tabs admin-tabs">
+      <button class="tab ${admin.tab === 'users' ? 'active' : ''}" data-admin-tab="users">用户管理</button>
+      <button class="tab ${admin.tab === 'posts' ? 'active' : ''}" data-admin-tab="posts">动态管理</button>
+      <button class="tab ${admin.tab === 'comments' ? 'active' : ''}" data-admin-tab="comments">评论管理</button>
+    </div>
+    <section class="card panel admin-panel" id="admin-panel">${adminTabHtml()}</section>`;
+
+  $('#admin-refresh').onclick = async () => {
+    await loadAdminData();
+    renderAdmin();
+    toast('后台数据已刷新', 'success');
+  };
+  $$('[data-admin-tab]').forEach((b) => {
+    b.onclick = async () => {
+      if (state.admin.tab === b.dataset.adminTab) return;
+      state.admin.tab = b.dataset.adminTab;
+      await loadAdminTab();
+      renderAdmin();
+    };
+  });
+  if ($('#admin-user-search')) {
+    $('#admin-user-search').onsubmit = async (e) => {
+      e.preventDefault();
+      state.admin.userQuery = ($('#admin-user-q').value || '').trim();
+      await loadAdminTab();
+      renderAdmin();
+    };
+  }
+  if ($('#admin-post-search')) {
+    $('#admin-post-search').onsubmit = async (e) => {
+      e.preventDefault();
+      state.admin.postQuery = ($('#admin-post-q').value || '').trim();
+      await loadAdminTab();
+      renderAdmin();
+    };
+  }
+  if ($('#admin-comment-search')) {
+    $('#admin-comment-search').onsubmit = async (e) => {
+      e.preventDefault();
+      state.admin.commentQuery = ($('#admin-comment-q').value || '').trim();
+      await loadAdminTab();
+      renderAdmin();
+    };
+  }
+  main.onclick = async (e) => {
+    const roleBtn = e.target.closest('[data-admin-role]');
+    if (roleBtn) {
+      try {
+        const d = await api('/admin/users/role', {
+          method: 'POST',
+          body: { uid: roleBtn.dataset.adminRole, role: roleBtn.dataset.role },
+        });
+        toast('已将 ' + d.username + ' 设为 ' + d.role + ' 组', 'success');
+        await loadAdminData();
+        renderAdmin();
+      } catch (err) { toast(errorText(err), 'error'); }
+      return;
+    }
+    const delPost = e.target.closest('[data-admin-delete-post]');
+    if (delPost) {
+      if (!window.confirm('确定删除这条动态及其评论/点赞吗？')) return;
+      try {
+        await api('/admin/posts/' + encodeURIComponent(delPost.dataset.adminDeletePost) + '/delete', { method: 'POST', body: {} });
+        toast('动态已删除', 'success');
+        await loadAdminData();
+        renderAdmin();
+      } catch (err) { toast(errorText(err), 'error'); }
+      return;
+    }
+    const delComment = e.target.closest('[data-admin-delete-comment]');
+    if (delComment) {
+      if (!window.confirm('确定删除这条评论吗？')) return;
+      try {
+        await api('/admin/comments/' + encodeURIComponent(delComment.dataset.adminDeleteComment) + '/delete', { method: 'POST', body: {} });
+        toast('评论已删除', 'success');
+        await loadAdminData();
+        renderAdmin();
+      } catch (err) { toast(errorText(err), 'error'); }
+    }
+  };
 }
 
 // ---------- global bindings ----------
@@ -1291,3 +1638,19 @@ document.addEventListener('keydown', (e) => {
 
 updateChrome();
 setView('feed');
+
+// Refresh role/name in the background so promoted accounts unlock the admin nav
+// without blocking first paint.
+if (isLoggedIn()) {
+  api('/me').then((d) => {
+    if (!isLoggedIn() || d.uid !== state.user.uid) return;
+    const role = normRole(d.role);
+    if (state.user.role !== role || state.user.username !== d.username) {
+      state.user.role = role;
+      state.user.username = d.username;
+      saveSession(state.user);
+      updateChrome();
+    }
+    state.profile = d;
+  }).catch(() => { /* token may be stale; handled on next action */ });
+}

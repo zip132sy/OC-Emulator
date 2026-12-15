@@ -111,11 +111,18 @@ function getToken(request) {
   return x ? x.trim() : null;
 }
 
+const ROLES = ['User', 'Admin', 'Owner'];
+
+function normRole(value) {
+  const r = str(value);
+  return ROLES.includes(r) ? r : 'User';
+}
+
 async function currentUser(request, env) {
   const token = getToken(request);
   if (!token) return null;
   return await env.DB.prepare(
-    'SELECT uid, username, created_at FROM users WHERE token = ?'
+    'SELECT uid, username, role, created_at FROM users WHERE token = ?'
   ).bind(token).first();
 }
 
@@ -125,9 +132,23 @@ async function requireAuth(request, env) {
   return me;
 }
 
+function ensureAdmin(me) {
+  if (!me) throw new ApiError('login required', 401);
+  const role = normRole(me.role);
+  if (role !== 'Admin' && role !== 'Owner') throw new ApiError('admin role required', 403);
+  return { ...me, role };
+}
+
+function ensureOwner(me) {
+  if (!me) throw new ApiError('login required', 401);
+  const role = normRole(me.role);
+  if (role !== 'Owner') throw new ApiError('owner role required', 403);
+  return { ...me, role };
+}
+
 async function getUser(env, uid) {
   return await env.DB.prepare(
-    'SELECT uid, username, created_at FROM users WHERE uid = ?'
+    'SELECT uid, username, role, created_at FROM users WHERE uid = ?'
   ).bind(uid).first();
 }
 
@@ -196,15 +217,15 @@ async function handleRegister(request, env) {
   const now = Date.now();
   try {
     await env.DB.prepare(
-      'INSERT INTO users (uid, username, password_hash, salt, token, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).bind(uid, username, hash, salt, token, now).run();
+      'INSERT INTO users (uid, username, password_hash, salt, token, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).bind(uid, username, hash, salt, token, 'User', now).run();
   } catch (e) {
     if (String(e && e.message ? e.message : e).toLowerCase().includes('unique')) {
       throw new ApiError('account name already taken', 409);
     }
     throw e;
   }
-  return json({ ok: true, uid, username, token, created_at: now });
+  return json({ ok: true, uid, username, role: 'User', token, created_at: now });
 }
 
 async function handleLogin(request, env) {
@@ -236,6 +257,7 @@ async function handleLogin(request, env) {
     ok: true,
     uid: row.uid,
     username: row.username,
+    role: normRole(row.role),
     token: row.token,
     created_at: row.created_at,
   });
@@ -253,6 +275,7 @@ async function handleMe(request, env) {
     ok: true,
     uid: me.uid,
     username: me.username,
+    role: normRole(me.role),
     created_at: me.created_at,
     friends: Number(stats.friends) || 0,
     pending_friends: Number(stats.pending_friends) || 0,
@@ -264,8 +287,19 @@ async function handleRename(request, env) {
   const me = await requireAuth(request, env);
   const body = await readBody(request);
   const username = cleanUsername(body.username);
-  await env.DB.prepare('UPDATE users SET username = ? WHERE uid = ?').bind(username, me.uid).run();
-  return json({ ok: true, uid: me.uid, username });
+  const existing = await env.DB.prepare(
+    'SELECT uid FROM users WHERE username = ? COLLATE NOCASE AND uid <> ?'
+  ).bind(username, me.uid).first();
+  if (existing) throw new ApiError('account name already taken', 409);
+  try {
+    await env.DB.prepare('UPDATE users SET username = ? WHERE uid = ?').bind(username, me.uid).run();
+  } catch (e) {
+    if (String(e && e.message ? e.message : e).toLowerCase().includes('unique')) {
+      throw new ApiError('account name already taken', 409);
+    }
+    throw e;
+  }
+  return json({ ok: true, uid: me.uid, username, role: normRole(me.role) });
 }
 
 async function handleSearchUsers(url, env, me) {
@@ -275,15 +309,18 @@ async function handleSearchUsers(url, env, me) {
   const escaped = q.replace(/[\\%_]/g, '\\$&');
   const like = '%' + escaped + '%';
   const rows = await env.DB.prepare(
-    "SELECT uid, username, created_at FROM users WHERE uid = ? OR username LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 30"
+    "SELECT uid, username, role, created_at FROM users WHERE uid = ? OR username LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 30"
   ).bind(normUid(q), like).all();
-  return json({ ok: true, users: rows.results || [] });
+  return json({
+    ok: true,
+    users: (rows.results || []).map((u) => ({ ...u, role: normRole(u.role) })),
+  });
 }
 
 async function handleUserProfile(uidParam, env, me) {
   const uid = normUid(uidParam);
   const user = await requireUserByUid(env, uid);
-  const out = { ok: true, uid: user.uid, username: user.username, created_at: user.created_at };
+  const out = { ok: true, uid: user.uid, username: user.username, role: normRole(user.role), created_at: user.created_at };
   if (me && me.uid !== uid) {
     out.is_friend = await areFriends(env, me.uid, uid);
     out.is_blocked = await blockedEither(env, me.uid, uid);
@@ -339,7 +376,7 @@ async function handleGetPosts(url, env, me) {
     where.push('p.id < ?');
     params.push(before);
   }
-  const sql = `SELECT p.id, p.uid, p.content, p.visibility, p.created_at, u.username,
+  const sql = `SELECT p.id, p.uid, p.content, p.visibility, p.created_at, u.username, u.role,
     (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
     (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
     EXISTS(SELECT 1 FROM likes l2 WHERE l2.post_id = p.id AND l2.uid = ?) AS liked_by_me
@@ -352,6 +389,7 @@ async function handleGetPosts(url, env, me) {
     id: r.id,
     uid: r.uid,
     username: r.username,
+    role: normRole(r.role),
     content: r.content,
     visibility: r.visibility,
     created_at: r.created_at,
@@ -378,7 +416,7 @@ async function handleCreatePost(request, env, me) {
 
 async function getPostRow(env, id, me) {
   return await env.DB.prepare(
-    `SELECT p.id, p.uid, p.content, p.visibility, p.created_at, u.username,
+    `SELECT p.id, p.uid, p.content, p.visibility, p.created_at, u.username, u.role,
       (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
       EXISTS(SELECT 1 FROM likes l2 WHERE l2.post_id = p.id AND l2.uid = ?) AS liked_by_me
@@ -391,9 +429,9 @@ async function handleGetPost(id, env, me) {
   if (!row) throw new ApiError('post not found', 404);
   if (!(await canViewPost(env, row, me))) throw new ApiError('not allowed to view this post', 403);
   const crows = await env.DB.prepare(
-    'SELECT c.id, c.uid, u.username, c.content, c.created_at FROM comments c JOIN users u ON u.uid = c.uid WHERE c.post_id = ? ORDER BY c.id ASC'
+    'SELECT c.id, c.uid, u.username, u.role, c.content, c.created_at FROM comments c JOIN users u ON u.uid = c.uid WHERE c.post_id = ? ORDER BY c.id ASC'
   ).bind(id).all();
-  let comments = crows.results || [];
+  let comments = (crows.results || []).map((c) => ({ ...c, role: normRole(c.role) }));
   if (me) {
     const blocked = await blockedSet(env, me.uid);
     comments = comments.filter((c) => !blocked.has(c.uid));
@@ -402,6 +440,7 @@ async function handleGetPost(id, env, me) {
     id: row.id,
     uid: row.uid,
     username: row.username,
+    role: normRole(row.role),
     content: row.content,
     visibility: row.visibility,
     created_at: row.created_at,
@@ -465,25 +504,26 @@ async function handleDeletePost(env, me, id) {
 
 async function handleFriendsList(env, me) {
   const friends = await env.DB.prepare(
-    `SELECT f.friend_uid AS uid, u.username, f.created_at AS since
+    `SELECT f.friend_uid AS uid, u.username, u.role, f.created_at AS since
      FROM friendships f JOIN users u ON u.uid = f.friend_uid
      WHERE f.uid = ? ORDER BY f.created_at DESC`
   ).bind(me.uid).all();
   const incoming = await env.DB.prepare(
-    `SELECT r.from_uid AS uid, u.username, r.created_at
+    `SELECT r.from_uid AS uid, u.username, u.role, r.created_at
      FROM friend_requests r JOIN users u ON u.uid = r.from_uid
      WHERE r.to_uid = ? ORDER BY r.created_at DESC`
   ).bind(me.uid).all();
   const outgoing = await env.DB.prepare(
-    `SELECT r.to_uid AS uid, u.username, r.created_at
+    `SELECT r.to_uid AS uid, u.username, u.role, r.created_at
      FROM friend_requests r JOIN users u ON u.uid = r.to_uid
      WHERE r.from_uid = ? ORDER BY r.created_at DESC`
   ).bind(me.uid).all();
+  const withRole = (rows) => (rows.results || []).map((r) => ({ ...r, role: normRole(r.role) }));
   return json({
     ok: true,
-    friends: friends.results || [],
-    incoming: incoming.results || [],
-    outgoing: outgoing.results || [],
+    friends: withRole(friends),
+    incoming: withRole(incoming),
+    outgoing: withRole(outgoing),
   });
 }
 
@@ -563,11 +603,14 @@ async function handleFriendAction(action, request, env, me) {
 
 async function handleBlocksList(env, me) {
   const rows = await env.DB.prepare(
-    `SELECT b.blocked_uid AS uid, u.username, b.created_at
+    `SELECT b.blocked_uid AS uid, u.username, u.role, b.created_at
      FROM blocks b JOIN users u ON u.uid = b.blocked_uid
      WHERE b.uid = ? ORDER BY b.created_at DESC`
   ).bind(me.uid).all();
-  return json({ ok: true, blocks: rows.results || [] });
+  return json({
+    ok: true,
+    blocks: (rows.results || []).map((r) => ({ ...r, role: normRole(r.role) })),
+  });
 }
 
 async function handleBlockAction(action, request, env, me) {
@@ -649,11 +692,17 @@ async function handleCreateGroup(request, env, me) {
 async function handleGroupDetail(id, env, me) {
   const { group } = await requireMember(env, id, me.uid);
   const rows = await env.DB.prepare(
-    `SELECT gm.uid, gm.role, gm.joined_at, u.username
+    `SELECT gm.uid, gm.role, gm.joined_at, u.username, u.role AS user_role
      FROM group_members gm JOIN users u ON u.uid = gm.uid
      WHERE gm.group_id = ? ORDER BY gm.joined_at ASC, gm.uid ASC`
   ).bind(id).all();
-  return json({ ok: true, group: { ...group, members: rows.results || [] } });
+  return json({
+    ok: true,
+    group: {
+      ...group,
+      members: (rows.results || []).map((m) => ({ ...m, user_role: normRole(m.user_role) })),
+    },
+  });
 }
 
 async function handleGroupMembers(action, id, request, env, me) {
@@ -725,13 +774,13 @@ async function handleGroupMessages(id, url, request, env, me, isPost) {
   let rows;
   if (after > 0) {
     rows = await env.DB.prepare(
-      `SELECT m.id, m.group_id, m.uid, u.username, m.content, m.created_at
+      `SELECT m.id, m.group_id, m.uid, u.username, u.role, m.content, m.created_at
        FROM group_messages m JOIN users u ON u.uid = m.uid
        WHERE m.group_id = ? AND m.id > ? ORDER BY m.id ASC LIMIT ?`
     ).bind(id, after, limit).all();
   } else {
     rows = await env.DB.prepare(
-      `SELECT m.id, m.group_id, m.uid, u.username, m.content, m.created_at
+      `SELECT m.id, m.group_id, m.uid, u.username, u.role, m.content, m.created_at
        FROM group_messages m JOIN users u ON u.uid = m.uid
        WHERE m.group_id = ? ORDER BY m.id DESC LIMIT ?`
     ).bind(id, limit).all();
@@ -744,6 +793,7 @@ async function handleGroupMessages(id, url, request, env, me, isPost) {
       group_id: m.group_id,
       uid: m.uid,
       username: m.username,
+      role: normRole(m.role),
       content: m.content,
       created_at: m.created_at,
       mine: m.uid === me.uid,
@@ -754,7 +804,7 @@ async function handleGroupMessages(id, url, request, env, me, isPost) {
 async function handleChatsList(env, me) {
   const rows = await env.DB.prepare(
     `SELECT pm.id, pm.from_uid, pm.to_uid, pm.content, pm.created_at, pm.read_at,
-      uf.username AS from_name, ut.username AS to_name
+      uf.username AS from_name, ut.username AS to_name, uf.role AS from_role, ut.role AS to_role
      FROM private_messages pm
      JOIN users uf ON uf.uid = pm.from_uid
      JOIN users ut ON ut.uid = pm.to_uid
@@ -768,6 +818,7 @@ async function handleChatsList(env, me) {
       map.set(peer, {
         uid: peer,
         username: r.from_uid === me.uid ? r.to_name : r.from_name,
+        role: normRole(r.from_uid === me.uid ? r.to_role : r.from_role),
         last_message: r.content,
         last_at: r.created_at,
         last_from: r.from_uid,
@@ -803,7 +854,7 @@ async function handlePrivateMessages(peerParam, url, request, env, me, isPost) {
   const after = parsePositive(url.searchParams.get('after'), 0);
   const limit = Math.max(1, parsePositive(url.searchParams.get('limit'), 100, 200));
   let rows;
-  const sqlBase = `SELECT m.id, m.from_uid, m.to_uid, u.username, m.content, m.created_at, m.read_at
+  const sqlBase = `SELECT m.id, m.from_uid, m.to_uid, u.username, u.role, m.content, m.created_at, m.read_at
     FROM private_messages m JOIN users u ON u.uid = m.from_uid
     WHERE ((m.from_uid = ? AND m.to_uid = ?) OR (m.from_uid = ? AND m.to_uid = ?))`;
   if (after > 0) {
@@ -824,12 +875,193 @@ async function handlePrivateMessages(peerParam, url, request, env, me, isPost) {
       from_uid: m.from_uid,
       to_uid: m.to_uid,
       username: m.username,
+      role: normRole(m.role),
       content: m.content,
       created_at: m.created_at,
       read_at: m.read_at,
       mine: m.from_uid === me.uid,
     })),
   });
+}
+
+async function handleSetupStatus(request, env, me) {
+  const owner = await env.DB.prepare(
+    "SELECT uid FROM users WHERE role = 'Owner' LIMIT 1"
+  ).first();
+  return json({
+    ok: true,
+    needs_owner: !owner,
+    owner_code_configured: !!env.OWNER_ACTIVATION_CODE,
+    role: me ? normRole(me.role) : 'Guest',
+  });
+}
+
+async function handleClaimOwner(request, env, me) {
+  if (!me) throw new ApiError('login required', 401);
+  const body = await readBody(request);
+  const code = str(body.code).trim();
+  need(code, 'owner activation code required');
+  const expected = str(env.OWNER_ACTIVATION_CODE).trim();
+  if (!expected) throw new ApiError('owner activation is not configured', 403);
+  if (code !== expected) throw new ApiError('invalid owner activation code', 403);
+  const owner = await env.DB.prepare(
+    "SELECT uid FROM users WHERE role = 'Owner' LIMIT 1"
+  ).first();
+  if (owner) throw new ApiError('owner already exists', 403);
+  await env.DB.prepare("UPDATE users SET role = 'Owner' WHERE uid = ?").bind(me.uid).run();
+  return json({ ok: true, uid: me.uid, username: me.username, role: 'Owner' });
+}
+
+async function handleAdminStats(env, me) {
+  ensureAdmin(me);
+  const row = await env.DB.prepare(
+    `SELECT
+      (SELECT COUNT(*) FROM users) AS users,
+      (SELECT COUNT(*) FROM posts) AS posts,
+      (SELECT COUNT(*) FROM comments) AS comments,
+      (SELECT COUNT(*) FROM likes) AS likes,
+      (SELECT COUNT(*) FROM groups) AS groups,
+      (SELECT COUNT(*) FROM private_messages) AS private_messages,
+      (SELECT COUNT(*) FROM group_messages) AS group_messages,
+      (SELECT COUNT(*) FROM blocks) AS blocks,
+      (SELECT COUNT(*) FROM friendships) AS friendships`
+  ).first();
+  return json({
+    ok: true,
+    stats: {
+      users: Number(row.users) || 0,
+      posts: Number(row.posts) || 0,
+      comments: Number(row.comments) || 0,
+      likes: Number(row.likes) || 0,
+      groups: Number(row.groups) || 0,
+      private_messages: Number(row.private_messages) || 0,
+      group_messages: Number(row.group_messages) || 0,
+      blocks: Number(row.blocks) || 0,
+      friendships: Math.floor((Number(row.friendships) || 0) / 2),
+    },
+  });
+}
+
+async function handleAdminUsers(url, env, me) {
+  ensureAdmin(me);
+  const q = str(url.searchParams.get('q')).trim();
+  const limit = Math.max(1, parsePositive(url.searchParams.get('limit'), 100, 200));
+  const offset = parsePositive(url.searchParams.get('offset'), 0, 100000);
+  const where = [];
+  const params = [];
+  if (q) {
+    const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+    where.push("(u.uid = ? OR u.username LIKE ? ESCAPE '\\')");
+    params.push(normUid(q), like);
+  }
+  const sql = `SELECT u.uid, u.username, u.role, u.created_at,
+    (SELECT COUNT(*) FROM posts p WHERE p.uid = u.uid) AS posts,
+    (SELECT COUNT(*) FROM comments c WHERE c.uid = u.uid) AS comments,
+    (SELECT COUNT(*) FROM friendships f WHERE f.uid = u.uid) AS friends
+    FROM users u ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY u.created_at DESC LIMIT ? OFFSET ?`;
+  const rows = await env.DB.prepare(sql).bind(...params, limit, offset).all();
+  return json({
+    ok: true,
+    users: (rows.results || []).map((u) => ({
+      ...u,
+      role: normRole(u.role),
+      posts: Number(u.posts) || 0,
+      comments: Number(u.comments) || 0,
+      friends: Number(u.friends) || 0,
+    })),
+  });
+}
+
+async function handleAdminPosts(url, env, me) {
+  ensureAdmin(me);
+  const q = str(url.searchParams.get('q')).trim();
+  const limit = Math.max(1, parsePositive(url.searchParams.get('limit'), 100, 200));
+  const where = [];
+  const params = [];
+  if (q) {
+    const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+    where.push("(p.content LIKE ? ESCAPE '\\' OR u.username LIKE ? ESCAPE '\\' OR p.uid = ?)");
+    params.push(like, like, normUid(q));
+  }
+  const sql = `SELECT p.id, p.uid, p.content, p.visibility, p.created_at, u.username, u.role,
+    (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
+    (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
+    FROM posts p JOIN users u ON u.uid = p.uid
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY p.id DESC LIMIT ?`;
+  const rows = await env.DB.prepare(sql).bind(...params, limit).all();
+  return json({
+    ok: true,
+    posts: (rows.results || []).map((p) => ({
+      ...p,
+      role: normRole(p.role),
+      like_count: Number(p.like_count) || 0,
+      comment_count: Number(p.comment_count) || 0,
+    })),
+  });
+}
+
+async function handleAdminComments(url, env, me) {
+  ensureAdmin(me);
+  const q = str(url.searchParams.get('q')).trim();
+  const limit = Math.max(1, parsePositive(url.searchParams.get('limit'), 100, 200));
+  const where = [];
+  const params = [];
+  if (q) {
+    const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+    where.push("(c.content LIKE ? ESCAPE '\\' OR u.username LIKE ? ESCAPE '\\' OR c.uid = ?)");
+    params.push(like, like, normUid(q));
+  }
+  const sql = `SELECT c.id, c.post_id, c.uid, c.content, c.created_at, u.username, u.role, p.content AS post_content
+    FROM comments c JOIN users u ON u.uid = c.uid LEFT JOIN posts p ON p.id = c.post_id
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY c.id DESC LIMIT ?`;
+  const rows = await env.DB.prepare(sql).bind(...params, limit).all();
+  return json({
+    ok: true,
+    comments: (rows.results || []).map((c) => ({
+      ...c,
+      role: normRole(c.role),
+      post_content: c.post_content || '',
+    })),
+  });
+}
+
+async function handleAdminSetRole(request, env, me) {
+  const owner = ensureOwner(me);
+  const body = await readBody(request);
+  const target = normUid(body.uid);
+  need(target, 'uid required');
+  const role = str(body.role).trim();
+  need(ROLES.includes(role), 'role must be User, Admin or Owner');
+  need(target !== owner.uid, 'cannot change your own role');
+  const targetUser = await requireUserByUid(env, target);
+  const current = normRole(targetUser.role);
+  if (current !== role) {
+    await env.DB.prepare('UPDATE users SET role = ? WHERE uid = ?').bind(role, target).run();
+  }
+  return json({ ok: true, uid: target, username: targetUser.username, role });
+}
+
+async function handleAdminDeletePost(env, me, id) {
+  ensureAdmin(me);
+  const post = await env.DB.prepare('SELECT id FROM posts WHERE id = ?').bind(id).first();
+  if (!post) throw new ApiError('post not found', 404);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM likes WHERE post_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
+  ]);
+  return json({ ok: true, deleted: id });
+}
+
+async function handleAdminDeleteComment(env, me, id) {
+  ensureAdmin(me);
+  const comment = await env.DB.prepare('SELECT id FROM comments WHERE id = ?').bind(id).first();
+  if (!comment) throw new ApiError('comment not found', 404);
+  await env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(id).run();
+  return json({ ok: true, deleted: id });
 }
 
 async function serveAsset(request, env, assetPath) {
@@ -842,7 +1074,16 @@ async function serveAsset(request, env, assetPath) {
     headers: request.headers,
   }));
   if (!response || response.status === 404) return null;
-  return response;
+  const headers = new Headers(response.headers);
+  headers.set('cache-control', assetPath === '/index.html'
+    ? 'no-cache'
+    : 'public, max-age=3600, stale-while-revalidate=86400');
+  headers.set('x-content-type-options', 'nosniff');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 async function route(request, env) {
@@ -944,6 +1185,18 @@ async function route(request, env) {
     if (method === 'GET') return await handlePrivateMessages(m[1], url, request, env, me, false);
     if (method === 'POST') return await handlePrivateMessages(m[1], url, request, env, me, true);
   }
+
+  if (path === '/setup/status' && method === 'GET') return await handleSetupStatus(request, env, me);
+  if (path === '/admin/claim-owner' && method === 'POST') return await handleClaimOwner(request, env, me);
+  if (path === '/admin/stats' && method === 'GET') return await handleAdminStats(env, me);
+  if (path === '/admin/users' && method === 'GET') return await handleAdminUsers(url, env, me);
+  if (path === '/admin/posts' && method === 'GET') return await handleAdminPosts(url, env, me);
+  if (path === '/admin/comments' && method === 'GET') return await handleAdminComments(url, env, me);
+  if (path === '/admin/users/role' && method === 'POST') return await handleAdminSetRole(request, env, me);
+  m = path.match(/^\/admin\/posts\/(\d+)\/delete$/);
+  if (m && method === 'POST') return await handleAdminDeletePost(env, me, parseId(m[1]));
+  m = path.match(/^\/admin\/comments\/(\d+)\/delete$/);
+  if (m && method === 'POST') return await handleAdminDeleteComment(env, me, parseId(m[1]));
 
   return fail('not found', 404);
 }

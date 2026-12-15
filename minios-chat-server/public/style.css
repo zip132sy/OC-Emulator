@@ -146,6 +146,8 @@ button { cursor: pointer; }
   transition: transform .13s ease, box-shadow .13s ease;
 }
 .account-chip:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--ink); }
+.account-chip .chip-text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1; min-width: 0; }
+.account-chip .chip-line { display: flex; align-items: center; gap: 5px; max-width: 170px; }
 .account-chip .chip-name { font-size: 13px; font-weight: 700; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-chip .uid { display: block; font-size: 9px; line-height: 1.1; }
 
@@ -609,7 +611,10 @@ select.input { width: auto; padding-right: 30px; font-family: var(--font-mono); 
 .list-item .name { font-weight: 700; overflow-wrap: anywhere; }
 .search-results { margin-top: 12px; }
 .search-result-label { margin-top: 12px; }
-.account-card { max-width: 680px; margin: 0 auto; }
+.account-stack { max-width: 680px; margin: 0 auto; display: grid; gap: 14px; }
+.account-card { max-width: none; margin: 0; }
+.owner-card { background: var(--sun); }
+.owner-card .hint { color: var(--ink-2); }
 .account-head { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
 .account-head h2 { margin: 0; font-family: var(--font-display); font-size: 34px; letter-spacing: -0.03em; }
 .profile-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; }
@@ -649,6 +654,84 @@ select.input { width: auto; padding-right: 30px; font-family: var(--font-mono); 
 .toast.success { background: var(--mint); color: var(--ink); box-shadow: 4px 4px 0 var(--ink); }
 .toast.warn { background: var(--sun); color: var(--ink); box-shadow: 4px 4px 0 var(--ink); }
 
+/* role plates */
+.role-plate {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 8.5px; font-weight: 700;
+  letter-spacing: 0.05em; text-transform: uppercase;
+  line-height: 1.2; padding: 1.5px 6px;
+  border: 1.5px solid var(--ink); border-radius: 6px;
+  vertical-align: middle; white-space: nowrap;
+}
+.role-plate::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor; display: inline-block; flex: 0 0 auto;
+}
+.role-plate.User { background: var(--paper); color: var(--ink-2); }
+.role-plate.Admin { background: var(--blue); color: var(--paper-2); }
+.role-plate.Owner { background: var(--sun); color: var(--ink); box-shadow: 1.5px 1.5px 0 var(--ink); }
+.role-plate.sm { font-size: 7.5px; padding: 1px 4px; border-width: 1px; border-radius: 5px; box-shadow: none; }
+.role-plate.Owner.sm { box-shadow: 1px 1px 0 var(--ink); }
+.chat-item.active .role-plate.User { background: var(--paper); color: var(--ink); }
+.msg.mine .role-plate { border-color: var(--paper-2); }
+.msg.mine .role-plate.User { background: rgba(255, 255, 255, 0.18); color: var(--paper-2); }
+
+/* admin console */
+.admin-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+.admin-stat {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 11px 12px;
+  border: 2px solid var(--ink); border-radius: 13px;
+  background: var(--paper-2); box-shadow: 2px 2px 0 var(--ink);
+}
+.admin-stat:nth-child(1), .admin-stat:nth-child(5) { background: var(--sun); }
+.admin-stat:nth-child(2), .admin-stat:nth-child(6) { background: var(--mint); }
+.admin-stat:nth-child(3), .admin-stat:nth-child(7) { background: var(--lilac); }
+.admin-stat b { font-family: var(--font-display); font-size: 28px; line-height: 1; letter-spacing: -0.03em; }
+.admin-stat span { font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); letter-spacing: 0.04em; }
+.admin-tabs { margin-bottom: 12px; }
+.admin-panel { padding: 15px; }
+.admin-row {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  padding: 11px 12px;
+  border: 1.5px solid var(--ink); border-radius: 12px;
+  background: var(--paper);
+  flex-wrap: wrap;
+  transition: transform .13s ease, box-shadow .13s ease, background .13s ease;
+}
+.admin-row:hover { background: #fff; transform: translate(-1px, -1px); box-shadow: 2px 2px 0 var(--ink); }
+.admin-who { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.admin-row-head { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; font-size: 13px; }
+.admin-content {
+  max-height: 210px; overflow: auto;
+  padding: 8px 10px; margin-bottom: 6px;
+  border: 1.5px dashed var(--line-soft); border-radius: 10px;
+  background: var(--paper-2);
+}
+.admin-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; flex: 0 0 auto; }
+
+/* loading states */
+.loading-card { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 36px; font-family: var(--font-mono); font-size: 12px; }
+.spinner {
+  width: 16px; height: 16px; display: inline-block;
+  border: 2px solid var(--ink); border-top-color: var(--coral);
+  border-radius: 50%; animation: spin .8s linear infinite;
+}
+.skeleton {
+  background: linear-gradient(90deg, rgba(23, 32, 51, 0.08) 25%, rgba(23, 32, 51, 0.16) 50%, rgba(23, 32, 51, 0.08) 75%);
+  background-size: 600px 100%;
+  animation: shimmer 1.4s linear infinite;
+  border-radius: 8px;
+}
+.skeleton-card { display: flex; gap: 12px; pointer-events: none; }
+.skeleton-card:hover { transform: none; box-shadow: var(--shadow); }
+.sk-avatar { width: 44px; height: 44px; border-radius: 12px; flex: 0 0 auto; }
+.sk-line { height: 12px; margin: 9px 0; }
+.w35 { width: 35%; } .w40 { width: 40%; } .w60 { width: 60%; } .w70 { width: 70%; } .w80 { width: 80%; } .w90 { width: 90%; }
+@keyframes shimmer { 0% { background-position: -300px 0; } 100% { background-position: 300px 0; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
 @keyframes riseIn {
   from { opacity: 0; transform: translateY(12px); }
   to { opacity: 1; transform: translateY(0); }
@@ -672,6 +755,7 @@ select.input { width: auto; padding-right: 30px; font-family: var(--font-mono); 
 }
 
 @media (max-width: 760px) {
+  .admin-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topbar-inner { flex-wrap: wrap; gap: 9px 12px; padding: 9px 12px; }
   .brand-copy { display: none; }
   .brand-mark { width: 34px; height: 34px; }
