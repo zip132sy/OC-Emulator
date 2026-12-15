@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_unique ON users(username COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_single_owner ON users(role) WHERE role = 'Owner';
 CREATE INDEX IF NOT EXISTS idx_users_reg_ip ON users(reg_ip);
 
 CREATE TABLE IF NOT EXISTS app_settings (

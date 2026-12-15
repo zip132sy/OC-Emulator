@@ -1745,9 +1745,9 @@ function adminUserRow(u) {
   const role = normRole(u.role);
   let actions;
   if (isOwner && !isSelf) {
-    actions = ['User', 'Admin', 'Owner'].map((r) =>
+    actions = ['User', 'Admin'].map((r) =>
       `<button class="btn sm ${r === role ? 'sun active' : ''}" data-admin-role="${esc(u.uid)}" data-role="${r}">${r}</button>`
-    ).join('');
+    ).join('') + '<span class="hint">Owner 仅唯一</span>';
   } else if (isSelf) {
     actions = `<span class="hint">当前账号 · ${role}</span>`;
   } else {

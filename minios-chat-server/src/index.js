@@ -1148,7 +1148,14 @@ async function handleClaimOwner(request, env, me) {
     "SELECT uid FROM users WHERE role = 'Owner' LIMIT 1"
   ).first();
   if (owner) throw new ApiError('owner already exists', 403);
-  await env.DB.prepare("UPDATE users SET role = 'Owner' WHERE uid = ?").bind(me.uid).run();
+  try {
+    await env.DB.prepare("UPDATE users SET role = 'Owner' WHERE uid = ?").bind(me.uid).run();
+  } catch (e) {
+    if (String(e && e.message ? e.message : e).toLowerCase().includes('unique')) {
+      throw new ApiError('owner already exists', 409);
+    }
+    throw e;
+  }
   return json({ ok: true, uid: me.uid, username: me.username, role: 'Owner' });
 }
 
@@ -1275,6 +1282,7 @@ async function handleAdminSetRole(request, env, me) {
   need(target, 'uid required');
   const role = str(body.role).trim();
   need(ROLES.includes(role), 'role must be User, Admin or Owner');
+  need(role !== 'Owner', 'only one Owner is allowed; role must be User or Admin');
   need(target !== owner.uid, 'cannot change your own role');
   const targetUser = await requireUserByUid(env, target);
   const current = normRole(targetUser.role);
