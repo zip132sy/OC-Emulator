@@ -47,6 +47,10 @@ const state = {
   setupStatus: null,
   feedLoading: false,
   feedError: null,
+  hideBlockedPublic: true,
+  postVisibility: 'public',
+  postAudience: [],
+  feedFriends: null,
   admin: {
     tab: 'users',
     stats: null,
@@ -136,6 +140,16 @@ function avatarHtml(name, extra = '') {
   return `<div class="avatar ${avatarClass(name)} ${extra}">${esc(avatarChar(name))}</div>`;
 }
 
+function visBadgeHtml(post) {
+  if (post.visibility === 'selected') {
+    const n = Number(post.audience_count) || 0;
+    const label = post.mine && n > 0 ? `仅 ${n} 位好友可见` : '指定好友可见';
+    return `<span class="badge selected">${label}</span>`;
+  }
+  if (post.visibility === 'friends') return '<span class="badge friends">好友可见</span>';
+  return '<span class="badge public">全服可见</span>';
+}
+
 function errorText(err) {
   return err && err.message ? err.message : String(err || '未知错误');
 }
@@ -170,6 +184,9 @@ function logoutUser() {
   state.activeGroup = { id: null, name: '', messages: [], lastId: 0, members: [] };
   state.chats = [];
   state.groups = [];
+  state.postVisibility = 'public';
+  state.postAudience = [];
+  state.feedFriends = null;
   stopPolling();
   updateChrome();
   setView('feed');
@@ -494,15 +511,67 @@ async function loadFeed() {
   }
 }
 
+async function showAudiencePicker() {
+  const panel = $('#post-audience');
+  if (!panel) return;
+  panel.classList.remove('hidden');
+  if (state.feedFriends === null) {
+    const list = $('#audience-list');
+    if (list) list.innerHTML = '<div class="empty" style="padding:14px">正在加载好友列表...</div>';
+    try {
+      const d = await api('/friends');
+      state.feedFriends = d.friends || [];
+    } catch (e) {
+      toast(errorText(e), 'error');
+      state.feedFriends = [];
+    }
+  }
+  renderAudienceList();
+}
+
+function updateAudienceCount() {
+  const el = $('#audience-count');
+  if (el) el.textContent = '已选 ' + state.postAudience.length + ' 人';
+}
+
+function renderAudienceList() {
+  const list = $('#audience-list');
+  if (!list) return;
+  const friends = state.feedFriends || [];
+  if (!friends.length) {
+    list.innerHTML = '<div class="empty" style="padding:14px">还没有好友，先添加好友后再使用“仅指定好友可见”。</div>';
+    updateAudienceCount();
+    return;
+  }
+  list.innerHTML = friends.map((f) => {
+    const active = state.postAudience.includes(f.uid);
+    return `<button type="button" class="audience-chip ${active ? 'active' : ''}" data-audience-uid="${esc(f.uid)}">
+      ${avatarHtml(f.username, 'sm')}
+      <span class="audience-name">${esc(f.username)} ${rolePlate(f.role, 'sm')}</span>
+      <span class="uid">${esc(f.uid)}</span>
+    </button>`;
+  }).join('');
+  list.onclick = (e) => {
+    const btn = e.target.closest('[data-audience-uid]');
+    if (!btn) return;
+    const uid = btn.dataset.audienceUid;
+    const idx = state.postAudience.indexOf(uid);
+    if (idx >= 0) state.postAudience.splice(idx, 1);
+    else state.postAudience.push(uid);
+    btn.classList.toggle('active', idx < 0);
+    updateAudienceCount();
+  };
+  updateAudienceCount();
+}
+
 function postCardHtml(p) {
-  const vis = p.visibility === 'friends' ? '好友可见' : '全服可见';
   return `<article class="card post" data-id="${Number(p.id)}">
     <div class="post-head">
       ${avatarHtml(p.username)}
       <div class="grow">
         <div class="post-author">${esc(p.username)} ${rolePlate(p.role)} <span class="uid">${esc(p.uid)}</span></div>
         <div class="post-meta">
-          <span class="badge ${p.visibility === 'friends' ? 'friends' : 'public'}">${vis}</span>
+          ${visBadgeHtml(p)}
           <span>${fmtTime(p.created_at)}</span>
           ${p.mine ? '<span class="badge mine">我的</span>' : ''}
         </div>
@@ -605,11 +674,19 @@ function renderFeed() {
           <div class="left">
             <select id="post-vis" class="input" aria-label="可见范围">
               <option value="public">全服可见</option>
-              <option value="friends">仅好友可见</option>
+              <option value="friends">所有好友可见</option>
+              <option value="selected">仅指定好友可见</option>
             </select>
             <button type="button" class="btn ghost sm" id="preview-btn">预览 Markdown</button>
           </div>
           <button class="btn primary" type="submit">发布动态</button>
+        </div>
+        <div id="post-audience" class="audience-picker hidden">
+          <div class="audience-head">
+            <span class="kicker">仅指定好友可见</span>
+            <span class="hint" id="audience-count">已选 0 人</span>
+          </div>
+          <div id="audience-list" class="audience-list"></div>
         </div>
       </form>`
     : `<div class="card guest-cta">
@@ -688,13 +765,37 @@ function renderFeed() {
       preview.classList.toggle('hidden');
       updatePreview();
     };
+    const visSel = $('#post-vis');
+    if (visSel) {
+      visSel.value = ['public', 'friends', 'selected'].includes(state.postVisibility) ? state.postVisibility : 'public';
+      const syncVisibility = () => {
+        state.postVisibility = visSel.value;
+        if (visSel.value === 'selected') {
+          showAudiencePicker();
+        } else {
+          const panel = $('#post-audience');
+          if (panel) panel.classList.add('hidden');
+        }
+      };
+      visSel.onchange = syncVisibility;
+      if (visSel.value === 'selected') syncVisibility();
+    }
     $('#post-form').onsubmit = async (e) => {
       e.preventDefault();
       const content = ta.value.trim();
       if (!content) { toast('请输入动态内容', 'warn'); return; }
+      const visibility = visSel ? visSel.value : 'public';
+      if (visibility === 'selected' && state.postAudience.length === 0) {
+        toast('请至少选择一位好友', 'warn');
+        return;
+      }
+      const body = { content, visibility };
+      if (visibility === 'selected') body.audience = state.postAudience.slice();
       try {
-        await api('/posts', { method: 'POST', body: { content, visibility: $('#post-vis').value } });
+        await api('/posts', { method: 'POST', body });
         toast('发布成功', 'success');
+        state.postVisibility = 'public';
+        state.postAudience = [];
         await loadFeed();
         renderFeed();
       } catch (err) { toast(errorText(err), 'error'); }
@@ -761,7 +862,9 @@ async function refreshModal(id) {
 function renderPostModal() {
   if (!state.modal) { modalRoot.innerHTML = ''; return; }
   const { post, comments } = state.modal;
-  const vis = post.visibility === 'friends' ? '好友可见' : '全服可见';
+  const audienceHtml = (post.visibility === 'selected' && Array.isArray(post.audience) && post.audience.length)
+    ? `<div class="auth-note" style="margin:0 0 10px"><b>可见好友：</b>${post.audience.map((u) => `${esc(u.username)} ${rolePlate(u.role, 'sm')} <span class="uid">${esc(u.uid)}</span>`).join('、')}</div>`
+    : '';
   const commentHtml = comments.length
     ? comments.map((c) => `<div class="comment">
         <div class="comment-head"><strong>${esc(c.username)}</strong>${rolePlate(c.role)}<span class="uid">${esc(c.uid)}</span><span class="muted">${fmtTime(c.created_at)}</span></div>
@@ -787,9 +890,10 @@ function renderPostModal() {
           ${avatarHtml(post.username)}
           <div class="grow">
             <div class="post-author">${esc(post.username)} ${rolePlate(post.role)} <span class="uid">${esc(post.uid)}</span></div>
-            <div class="post-meta"><span class="badge ${post.visibility === 'friends' ? 'friends' : 'public'}">${vis}</span><span>${fmtTime(post.created_at)}</span>${post.mine ? '<span class="badge mine">我的</span>' : ''}</div>
+            <div class="post-meta">${visBadgeHtml(post)}<span>${fmtTime(post.created_at)}</span>${post.mine ? '<span class="badge mine">我的</span>' : ''}</div>
           </div>
         </div>
+        ${audienceHtml}
         <div class="post-body md">${renderMarkdown(post.content)}</div>
         <div class="post-actions">
           <button class="btn ghost sm like-btn ${post.liked ? 'liked' : ''}" id="modal-like">${post.liked ? '♥' : '♡'} ${Number(post.like_count) || 0}</button>
@@ -1289,8 +1393,9 @@ function renderFriends() {
 
 // ---------- blacklist ----------
 async function loadBlocks() {
-  const d = await api('/blocks');
+  const [d, settings] = await Promise.all([api('/blocks'), api('/settings')]);
   state.blocks = d.blocks || [];
+  state.hideBlockedPublic = !!settings.hide_blocked_public;
 }
 
 function renderBlocks() {
@@ -1307,9 +1412,22 @@ function renderBlocks() {
       <div>
         <div class="kicker">SAFETY / BLACKLIST</div>
         <h1>黑名<em>单</em></h1>
-        <p>拉黑后双方互相看不到动态，且不能评论、点赞、私聊或发送好友申请。</p>
+        <p>默认屏蔽黑名单用户：双方互相看不到动态，且不能评论、点赞、私聊或发送好友申请。</p>
       </div>
     </div>
+    <section class="card panel block-setting-panel">
+      <div class="setting-row">
+        <div>
+          <div class="kicker">BLACKLIST / PUBLIC FEED SETTING</div>
+          <h3>全服动态页屏蔽黑名单用户</h3>
+          <p class="hint">默认开启：开启后，「全服」动态页不会显示黑名单用户的公开动态。关闭后，全服页会显示其公开动态，但黑名单仍会阻止评论、点赞、私聊和好友申请，「全部」动态页仍默认屏蔽黑名单。</p>
+        </div>
+        <label class="switch" title="在全服动态页屏蔽黑名单用户">
+          <input type="checkbox" id="hide-blocked-public" ${state.hideBlockedPublic ? 'checked' : ''}>
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </label>
+      </div>
+    </section>
     <div class="grid-2">
       <section class="card panel">
         <h3>添加黑名单</h3>
@@ -1340,6 +1458,19 @@ function renderBlocks() {
       renderBlocks();
     } catch (err) { toast(errorText(err), 'error'); }
   };
+  if ($('#hide-blocked-public')) {
+    $('#hide-blocked-public').onchange = async (e) => {
+      const checked = e.target.checked;
+      try {
+        const d = await api('/settings', { method: 'POST', body: { hide_blocked_public: checked } });
+        state.hideBlockedPublic = !!d.hide_blocked_public;
+        toast(state.hideBlockedPublic ? '已开启：全服页屏蔽黑名单用户' : '已关闭：全服页显示黑名单公开动态', 'success');
+      } catch (err) {
+        e.target.checked = !checked;
+        toast(errorText(err), 'error');
+      }
+    };
+  }
   main.onclick = async (e) => {
     const add = e.target.closest('[data-block-add]');
     if (add) {
@@ -1586,7 +1717,7 @@ function adminTabHtml() {
         <div class="grow">
           <div class="admin-row-head">
             <strong>${esc(p.username)}</strong> ${rolePlate(p.role)} <span class="uid">${esc(p.uid)}</span>
-            <span class="badge ${p.visibility === 'friends' ? 'friends' : 'public'}">${p.visibility === 'friends' ? '好友可见' : '全服可见'}</span>
+            ${visBadgeHtml(p)}
             <span class="hint">#${Number(p.id)} · ${fmtTime(p.created_at)}</span>
           </div>
           <div class="md admin-content">${renderMarkdown(p.content)}</div>

@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   salt TEXT NOT NULL,
   token TEXT NOT NULL UNIQUE,
   role TEXT NOT NULL DEFAULT 'User',
+  hide_blocked_public INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_unique ON users(username COLLATE NOCASE);
@@ -20,6 +21,13 @@ CREATE TABLE IF NOT EXISTS posts (
 );
 CREATE INDEX IF NOT EXISTS idx_posts_id ON posts(id DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_uid ON posts(uid, id DESC);
+
+CREATE TABLE IF NOT EXISTS post_audience (
+  post_id INTEGER NOT NULL,
+  friend_uid TEXT NOT NULL,
+  PRIMARY KEY (post_id, friend_uid)
+);
+CREATE INDEX IF NOT EXISTS idx_post_audience_friend ON post_audience(friend_uid, post_id);
 
 CREATE TABLE IF NOT EXISTS comments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

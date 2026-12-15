@@ -162,7 +162,7 @@ async function currentUser(request, env) {
   const token = getToken(request);
   if (!token) return null;
   return await env.DB.prepare(
-    'SELECT uid, username, role, created_at FROM users WHERE token = ?'
+    'SELECT uid, username, role, hide_blocked_public, created_at FROM users WHERE token = ?'
   ).bind(token).first();
 }
 
@@ -223,10 +223,24 @@ async function blockedSet(env, uid) {
 async function canViewPost(env, post, me) {
   if (!post) return false;
   if (me && post.uid === me.uid) return true;
-  if (me && (await blockedEither(env, me.uid, post.uid))) return false;
+  if (me && (await blockedEither(env, me.uid, post.uid))) {
+    // If the viewer explicitly allowed blocked users in the public feed,
+    // public posts remain readable but interactions stay blocked.
+    if (!(post.visibility === 'public' && Number(me.hide_blocked_public) === 0)) {
+      return false;
+    }
+  }
   if (post.visibility === 'public') return true;
-  if (post.visibility === 'friends' && me) {
+  if (!me) return false;
+  if (post.visibility === 'friends') {
     return await areFriends(env, post.uid, me.uid);
+  }
+  if (post.visibility === 'selected') {
+    if (!(await areFriends(env, post.uid, me.uid))) return false;
+    const row = await env.DB.prepare(
+      'SELECT 1 AS x FROM post_audience WHERE post_id = ? AND friend_uid = ?'
+    ).bind(post.id, me.uid).first();
+    return !!row;
   }
   return false;
 }
@@ -316,11 +330,28 @@ async function handleMe(request, env) {
     uid: me.uid,
     username: me.username,
     role: normRole(me.role),
+    hide_blocked_public: Number(me.hide_blocked_public) !== 0,
     created_at: me.created_at,
     friends: Number(stats.friends) || 0,
     pending_friends: Number(stats.pending_friends) || 0,
     blocks: Number(stats.blocks) || 0,
   });
+}
+
+async function handleGetSettings(request, env, me) {
+  if (!me) throw new ApiError('login required', 401);
+  return json({ ok: true, hide_blocked_public: Number(me.hide_blocked_public) !== 0 });
+}
+
+async function handleUpdateSettings(request, env, me) {
+  if (!me) throw new ApiError('login required', 401);
+  const body = await readBody(request);
+  if (body.hide_blocked_public === undefined) throw new ApiError('hide_blocked_public required');
+  const value = body.hide_blocked_public ? 1 : 0;
+  await env.DB.prepare(
+    'UPDATE users SET hide_blocked_public = ? WHERE uid = ?'
+  ).bind(value, me.uid).run();
+  return json({ ok: true, hide_blocked_public: value === 1 });
 }
 
 async function handleRename(request, env) {
@@ -393,19 +424,21 @@ async function handleGetPosts(url, env, me) {
     if (scope === 'public') {
       where.push("p.visibility = 'public'");
     } else if (scope === 'friends') {
-      where.push("p.visibility = 'friends'");
-      where.push("(p.uid = ? OR EXISTS (SELECT 1 FROM friendships f WHERE f.uid = p.uid AND f.friend_uid = ?))");
-      params.push(me.uid, me.uid);
+      where.push("(p.visibility IN ('friends','selected') AND (p.uid = ? OR (EXISTS (SELECT 1 FROM friendships f WHERE f.uid = p.uid AND f.friend_uid = ?) AND (p.visibility = 'friends' OR EXISTS (SELECT 1 FROM post_audience pa WHERE pa.post_id = p.id AND pa.friend_uid = ?)))))");
+      params.push(me.uid, me.uid, me.uid);
     } else if (scope === 'mine') {
       where.push('p.uid = ?');
       params.push(me.uid);
     } else {
-      where.push("(p.visibility = 'public' OR p.uid = ? OR (p.visibility = 'friends' AND EXISTS (SELECT 1 FROM friendships f WHERE f.uid = p.uid AND f.friend_uid = ?)))");
-      params.push(me.uid, me.uid);
+      where.push("(p.visibility = 'public' OR p.uid = ? OR (p.visibility = 'friends' AND EXISTS (SELECT 1 FROM friendships f WHERE f.uid = p.uid AND f.friend_uid = ?)) OR (p.visibility = 'selected' AND EXISTS (SELECT 1 FROM friendships f2 WHERE f2.uid = p.uid AND f2.friend_uid = ?) AND EXISTS (SELECT 1 FROM post_audience pa WHERE pa.post_id = p.id AND pa.friend_uid = ?)))");
+      params.push(me.uid, me.uid, me.uid, me.uid);
     }
     if (scope !== 'mine') {
-      where.push("NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.uid = p.uid AND b.blocked_uid = ?) OR (b.uid = ? AND b.blocked_uid = p.uid))");
-      params.push(me.uid, me.uid);
+      const hideBlocked = !(scope === 'public' && Number(me.hide_blocked_public) === 0);
+      if (hideBlocked) {
+        where.push("NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.uid = p.uid AND b.blocked_uid = ?) OR (b.uid = ? AND b.blocked_uid = p.uid))");
+        params.push(me.uid, me.uid);
+      }
     }
   }
   if (author) {
@@ -419,6 +452,7 @@ async function handleGetPosts(url, env, me) {
   const sql = `SELECT p.id, p.uid, p.content, p.visibility, p.created_at, u.username, u.role,
     (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
     (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
+    (SELECT COUNT(*) FROM post_audience pa WHERE pa.post_id = p.id) AS audience_count,
     EXISTS(SELECT 1 FROM likes l2 WHERE l2.post_id = p.id AND l2.uid = ?) AS liked_by_me
     FROM posts p JOIN users u ON u.uid = p.uid
     WHERE ${where.join(' AND ')}
@@ -432,6 +466,7 @@ async function handleGetPosts(url, env, me) {
     role: normRole(r.role),
     content: r.content,
     visibility: r.visibility,
+    audience_count: Number(r.audience_count) || 0,
     created_at: r.created_at,
     like_count: Number(r.like_count) || 0,
     comment_count: Number(r.comment_count) || 0,
@@ -446,12 +481,42 @@ async function handleCreatePost(request, env, me) {
   const body = await readBody(request);
   const content = cleanText(body.content, 1000, 'content');
   const visibility = str(body.visibility === undefined ? 'public' : body.visibility).toLowerCase() || 'public';
-  need(visibility === 'public' || visibility === 'friends', 'visibility must be public or friends');
+  need(['public', 'friends', 'selected'].includes(visibility), 'visibility must be public, friends or selected');
+  let audience = [];
+  if (visibility === 'selected') {
+    const rawAudience = Array.isArray(body.audience)
+      ? body.audience
+      : (Array.isArray(body.friends) ? body.friends : []);
+    for (const item of rawAudience) {
+      const uid = normUid(item);
+      if (uid && !audience.includes(uid)) audience.push(uid);
+    }
+    need(audience.length > 0, 'select at least one friend for selected visibility');
+    for (const uid of audience) {
+      need(uid !== me.uid, 'cannot select yourself as audience');
+      const friend = await env.DB.prepare(
+        'SELECT 1 AS x FROM friendships WHERE uid = ? AND friend_uid = ?'
+      ).bind(me.uid, uid).first();
+      if (!friend) throw new ApiError('audience must be accepted friends', 400);
+    }
+  }
   const now = Date.now();
   const r = await env.DB.prepare(
     'INSERT INTO posts (uid, content, visibility, created_at) VALUES (?, ?, ?, ?)'
   ).bind(me.uid, content, visibility, now).run();
-  return json({ ok: true, id: r.meta.last_row_id, visibility, created_at: now });
+  const id = r.meta.last_row_id;
+  if (visibility === 'selected') {
+    await env.DB.batch(audience.map((uid) =>
+      env.DB.prepare('INSERT OR IGNORE INTO post_audience (post_id, friend_uid) VALUES (?, ?)').bind(id, uid)
+    ));
+  }
+  return json({
+    ok: true,
+    id,
+    visibility,
+    audience_count: visibility === 'selected' ? audience.length : 0,
+    created_at: now,
+  });
 }
 
 async function getPostRow(env, id, me) {
@@ -459,6 +524,7 @@ async function getPostRow(env, id, me) {
     `SELECT p.id, p.uid, p.content, p.visibility, p.created_at, u.username, u.role,
       (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
+      (SELECT COUNT(*) FROM post_audience pa WHERE pa.post_id = p.id) AS audience_count,
       EXISTS(SELECT 1 FROM likes l2 WHERE l2.post_id = p.id AND l2.uid = ?) AS liked_by_me
       FROM posts p JOIN users u ON u.uid = p.uid WHERE p.id = ?`
   ).bind(me ? me.uid : '', id).first();
@@ -483,12 +549,25 @@ async function handleGetPost(id, env, me) {
     role: normRole(row.role),
     content: row.content,
     visibility: row.visibility,
+    audience_count: Number(row.audience_count) || 0,
     created_at: row.created_at,
     like_count: Number(row.like_count) || 0,
     comment_count: Number(row.comment_count) || 0,
     liked: !!row.liked_by_me,
     mine: !!(me && row.uid === me.uid),
   };
+  if (me && row.uid === me.uid && row.visibility === 'selected') {
+    const arows = await env.DB.prepare(
+      `SELECT pa.friend_uid AS uid, u.username, u.role
+       FROM post_audience pa JOIN users u ON u.uid = pa.friend_uid
+       WHERE pa.post_id = ? ORDER BY u.username ASC`
+    ).bind(id).all();
+    post.audience = (arows.results || []).map((u) => ({
+      uid: u.uid,
+      username: u.username,
+      role: normRole(u.role),
+    }));
+  }
   return json({ ok: true, post, comments });
 }
 
@@ -1157,6 +1236,8 @@ async function route(request, env) {
 
   if (path === '/me' && method === 'GET') return await handleMe(request, env);
   if (path === '/me/rename' && method === 'POST') return await handleRename(request, env);
+  if (path === '/settings' && method === 'GET') return await handleGetSettings(request, env, me);
+  if (path === '/settings' && method === 'POST') return await handleUpdateSettings(request, env, me);
   if (path === '/users' && method === 'GET') return await handleSearchUsers(url, env, me);
   let m = path.match(/^\/users\/([^/]+)$/);
   if (m && method === 'GET') return await handleUserProfile(m[1], env, me);
