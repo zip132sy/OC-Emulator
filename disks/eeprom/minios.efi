@@ -26,7 +26,7 @@ end
 fs=C.proxy(fd("eeprom").getData()or"")or fd("filesystem")or ram
 local w,h=g.getResolution()local x,y=1,1local function S()g.copy(1,2,w,h-1,0,-1)g.fill(1,h,w,1," ")end
 local function N()x=1y=y+1if y>h then S()y=h end end
-function W(s)for i=1,u.len(s)do local c=u.sub(s,i,i)if c=="\n"then N()else if x>w then N()end g.set(x,y,c)x=x+1 end end
+function W(s)for i=1,u.len(s)do local c=u.sub(s,i,i)if c=="\n"then N()else local k=u.wlen and u.wlen(c)or 1 if x+k-1>w then N()end g.set(x,y,c)x=x+k end end
 end
 function L()g.fill(1,1,w,h," ")x=1y=1 end
 function R(p)local f=fs.open(p,"r")if not f then return end

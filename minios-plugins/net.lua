@@ -11,6 +11,10 @@ local function TR(en, zh, ...)
   if select("#", ...) > 0 then return string.format(s, ...) end
   return s
 end
+local function cut(s, n)
+  if CUTW then return CUTW(s, n) end
+  return tostring(s or ""):sub(1, n)
+end
 
 -- Real OC returns the response asynchronously: read may return "" before
 -- data arrives, so loop until EOF or a short idle timeout.
@@ -28,7 +32,7 @@ end
 
 local function show(h,max)
   local d=rd(h)
-  W(d:sub(1,max or 2048))
+  W(cut(d, max or 2048))
   if d:sub(-1)~="\n"then W"\n"end
 end
 
@@ -158,7 +162,7 @@ D.wget=function(a)
   local d=rd(h)
   if f~=""then
     if V(A(f),d)then W("ok "..#d.."B\n")else W"er\n"end
-  else W(d:sub(1,2048))end
+  else W(cut(d, 2048))end
 end
 
 D.curl=function(a)

@@ -22,6 +22,14 @@ local function TR(en, zh, ...)
   if select("#", ...) > 0 then return string.format(s, ...) end
   return s
 end
+local function cutw(s, n)
+  if CUTW then return CUTW(s, n) end
+  return tostring(s or ""):sub(1, n)
+end
+local function strw(s)
+  if STRW then return STRW(s) end
+  return #tostring(s or "")
+end
 
 -- Wait for a key_down through the component API (works without OpenOS globals).
 local function pk(t)
@@ -63,10 +71,10 @@ local function status()
   local name=fn==""and TR("[No Name]","[未命名]")or fn
   local left=" "..name..(dirty and TR(" [Modified]"," [已修改]")or"")
   local right=cy..","..cx
-  local pad=W0-#left-#right-1
+  local pad=W0-strw(left)-strw(right)-1
   if pad<0 then pad=0 end
   g.setBackground(white)g.setForeground(black)
-  g.set(1,H0-1,(left..string.rep(" ",pad)..right):sub(1,W0))
+  g.set(1,H0-1,cutw(left..string.rep(" ",pad)..right,W0))
   g.setBackground(black)g.setForeground(white)
 end
 
@@ -80,7 +88,7 @@ local function redraw()
     if l and #l>0 then g.set(1,i+1,u.sub(l,hoff+1,hoff+W0)) end
   end
   status()
-  g.set(1,H0,(msg~=""and msg or TR("^O Save  ^X Exit  ^K Cut  ^U Paste  ^F Find  ^G Help","^O 保存  ^X 退出  ^K 剪切  ^U 粘贴  ^F 查找  ^G 帮助")):sub(1,W0))
+  g.set(1,H0,cutw(msg~=""and msg or TR("^O Save  ^X Exit  ^K Cut  ^U Paste  ^F Find  ^G Help","^O 保存  ^X 退出  ^K 剪切  ^U 粘贴  ^F 查找  ^G 帮助"),W0))
   local sy=cy-top+1
   if sy>=1 and sy<=rows then
     local sx=cx-hoff
@@ -98,7 +106,7 @@ local function ask(label,init)
   local s=init or""
   local function d()
     g.setBackground(white)g.setForeground(black)
-    g.set(1,H0,((" "..label..s)..string.rep(" ",W0)):sub(1,W0))
+    g.set(1,H0,cutw((" "..label..s)..string.rep(" ",W0),W0))
     g.setBackground(black)g.setForeground(white)
   end
   d()
@@ -116,7 +124,7 @@ end
 
 local function confirm()
   g.setBackground(white)g.setForeground(black)
-  g.set(1,H0,((TR(" Save modified buffer? (Y/N/C) "," 保存已修改的缓冲区? (Y/N/C) "))..string.rep(" ",W0)):sub(1,W0))
+  g.set(1,H0,cutw((TR(" Save modified buffer? (Y/N/C) "," 保存已修改的缓冲区? (Y/N/C) "))..string.rep(" ",W0),W0))
   g.setBackground(black)g.setForeground(white)
   while true do
     local ch,c=pk()
@@ -172,7 +180,7 @@ local function helpScreen()
   }
   g.setBackground(black)g.setForeground(white)
   g.fill(1,1,W0,H0," ")
-  for i=1,math.min(#lines,H0)do g.set(1,i,lines[i]:sub(1,W0)) end
+  for i=1,math.min(#lines,H0)do g.set(1,i,cutw(lines[i],W0)) end
   pk()
 end
 

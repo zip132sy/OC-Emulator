@@ -13,6 +13,35 @@ local function TR(en, zh, ...)
   return s
 end
 
+local function chw(c)
+  if u and u.wlen then
+    local ok, n = pcall(u.wlen, c)
+    if ok and type(n) == "number" then return n end
+  end
+  if u and u.isWide then
+    local ok, wd = pcall(u.isWide, c)
+    if ok then return wd and 2 or 1 end
+  end
+  local b = c:byte(1) or 0
+  if b < 0x80 then return 1 end
+  local cp
+  if b < 0xE0 then
+    cp = ((b % 0x20) * 0x40) + ((c:byte(2) or 0) % 0x40)
+  elseif b < 0xF0 then
+    cp = ((b % 0x10) * 0x1000) + (((c:byte(2) or 0) % 0x40) * 0x40) + ((c:byte(3) or 0) % 0x40)
+  else
+    cp = ((b % 0x08) * 0x40000) + (((c:byte(2) or 0) % 0x40) * 0x1000) +
+      (((c:byte(3) or 0) % 0x40) * 0x40) + ((c:byte(4) or 0) % 0x40)
+  end
+  if (cp >= 0x1100 and cp <= 0x115F) or (cp >= 0x2E80 and cp <= 0xA4CF) or
+    (cp >= 0xAC00 and cp <= 0xD7A3) or (cp >= 0xF900 and cp <= 0xFAFF) or
+    (cp >= 0xFE30 and cp <= 0xFE4F) or (cp >= 0xFF00 and cp <= 0xFF60) or
+    (cp >= 0xFFE0 and cp <= 0xFFE6) or (cp >= 0x1F300 and cp <= 0x1FAFF) then
+    return 2
+  end
+  return 1
+end
+
 local function scroll()
   g.copy(1, 2, w, h - 1, 0, -1)
   g.fill(1, h, w, 1, " ")
@@ -31,9 +60,10 @@ local sw = function(s)
     if c == "\n" then
       nl()
     else
-      if cx > w then nl() end
+      local cw = chw(c)
+      if cx + cw - 1 > w then nl() end
       g.set(cx, cy, c)
-      cx = cx + 1
+      cx = cx + cw
     end
   end
 end
@@ -127,22 +157,24 @@ end
 I = function()
   local s, pos, hi, saved = "", 1, #HIST + 1, ""
   local lx, ly = cx, cy
-  local old = 0
+  local oldw = 0
 
   local function endpos()
     local x2, y2 = lx, ly
-    for _ = 1, u.len(s) do
-      if x2 > w then x2 = 1 y2 = y2 + 1 end
-      x2 = x2 + 1
+    for i = 1, u.len(s) do
+      local cwd = chw(u.sub(s, i, i))
+      if x2 + cwd - 1 > w then x2 = 1 y2 = y2 + 1 end
+      x2 = x2 + cwd
     end
     cx, cy = x2, y2
   end
 
   local function posxy()
     local x2, y2 = lx, ly
-    for _ = 1, pos - 1 do
-      if x2 > w then x2 = 1 y2 = y2 + 1 end
-      x2 = x2 + 1
+    for i = 1, pos - 1 do
+      local cwd = chw(u.sub(s, i, i))
+      if x2 + cwd - 1 > w then x2 = 1 y2 = y2 + 1 end
+      x2 = x2 + cwd
     end
     return x2, y2
   end
@@ -162,15 +194,25 @@ I = function()
 
   local function redraw()
     local x2, y2 = lx, ly
-    local n = u.len(s)
-    local lim = math.max(n, old)
-    for i = 1, lim do
-      local c = i <= n and u.sub(s, i, i) or " "
+    local cleared = 0
+    while cleared < oldw do
       if x2 > w then x2 = 1 y2 = y2 + 1 end
-      g.set(x2, y2, c)
+      g.set(x2, y2, " ")
       x2 = x2 + 1
+      cleared = cleared + 1
     end
-    old = n
+    x2, y2 = lx, ly
+    local n = u.len(s)
+    local neww = 0
+    for i = 1, n do
+      local c = u.sub(s, i, i)
+      local cwd = chw(c)
+      if x2 + cwd - 1 > w then x2 = 1 y2 = y2 + 1 end
+      g.set(x2, y2, c)
+      x2 = x2 + cwd
+      neww = neww + cwd
+    end
+    oldw = neww
     endpos()
     showcur(true)
   end
@@ -189,13 +231,13 @@ I = function()
         return expand(s)
       elseif k == 14 then
         if pos > 1 then
-          s = s:sub(1, pos - 2) .. s:sub(pos)
+          s = u.sub(s, 1, pos - 2) .. u.sub(s, pos)
           pos = pos - 1
           redraw()
         end
       elseif k == 211 then
         if pos <= u.len(s) then
-          s = s:sub(1, pos - 1) .. s:sub(pos + 1)
+          s = u.sub(s, 1, pos - 1) .. u.sub(s, pos + 1)
           redraw()
         end
       elseif k == 200 then
@@ -225,13 +267,13 @@ I = function()
         L()
         W(P .. ">")
         lx, ly = cx, cy
-        old = 0
+        oldw = 0
         redraw()
       elseif c == 3 then
         W"\n"
         return ""
       elseif c and c > 31 and c < 127 then
-        s = s:sub(1, pos - 1) .. u.char(c) .. s:sub(pos)
+        s = u.sub(s, 1, pos - 1) .. u.char(c) .. u.sub(s, pos)
         pos = pos + 1
         redraw()
       end
