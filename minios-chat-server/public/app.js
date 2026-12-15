@@ -179,10 +179,11 @@ function updateChrome() {
   const items = [
     ['feed', '动态'],
     ['chats', '聊天'],
-    ['friends', '好友'],
-    ['blocks', '黑名单'],
-    ['account', '账号'],
   ];
+  if (isLoggedIn()) {
+    items.push(['friends', '好友'], ['blocks', '黑名单']);
+  }
+  items.push(['account', '账号']);
   if (hasAdminRole()) items.push(['admin', '后台']);
   nav.innerHTML = items.map(([key, label], idx) =>
     `<button class="nav-btn ${state.view === key ? 'active' : ''}" data-view="${key}"><span class="nav-num">0${idx + 1}</span>${label}</button>`
