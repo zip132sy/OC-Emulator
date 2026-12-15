@@ -42,9 +42,82 @@ local function chw(c)
   return 1
 end
 
+-- ---------- scrollback ----------
+-- SB mirrors the live screen (one cell table per row). Rows that scroll off the
+-- top are flattened into HISTR, which the mouse wheel pages through (the
+-- emulator turns the wheel into an OC "scroll" signal:
+-- scroll, address, x, y, delta, player).
+local SBMAX = 400
+local SB, HISTR, off = {}, {}, 0
+for i = 1, h do SB[i] = {} end
+
+local function sbText(r)
+  local t = {}
+  for x = 1, w do
+    local c = r[x]
+    if c == "" then
+      -- tail cell of a wide glyph, covered by the glyph itself
+    elseif c == nil then
+      t[#t + 1] = " "
+    else
+      t[#t + 1] = c
+    end
+  end
+  return table.concat(t)
+end
+
 local function scroll()
+  local r = table.remove(SB, 1)
+  if r then
+    HISTR[#HISTR + 1] = sbText(r)
+    if #HISTR > SBMAX then table.remove(HISTR, 1) end
+    for x = 1, w do r[x] = nil end
+    SB[h] = r
+  end
   g.copy(1, 2, w, h - 1, 0, -1)
   g.fill(1, h, w, 1, " ")
+end
+
+local function sbPut(x, y, ch, cw)
+  local r = SB[y]
+  if not r then return end
+  r[x] = ch
+  if cw == 2 then
+    r[x + 1] = ""
+  elseif r[x + 1] == "" then
+    r[x + 1] = nil
+  end
+end
+
+local function sbClear()
+  SB, HISTR, off = {}, {}, 0
+  for i = 1, h do SB[i] = {} end
+end
+
+local function cutw(s, n)
+  if u and u.wtrunc then
+    local ok, v = pcall(u.wtrunc, s, n)
+    if ok then return v end
+  end
+  return s:sub(1, n)
+end
+
+local function sbRender(shift)
+  for y = 1, h do
+    local p = #HISTR - shift + y
+    g.fill(1, y, w, 1, " ")
+    local s
+    if p >= 1 then
+      if p <= #HISTR then s = HISTR[p] else s = sbText(SB[p - #HISTR]) end
+    end
+    if s and s ~= "" then g.set(1, y, s) end
+  end
+end
+
+local function sbShow()
+  sbRender(off)
+  g.fill(1, h, w, 1, " ")
+  g.set(1, h, cutw(TR("history -" .. off .. " (wheel / any key)", "回看 -" .. off .. " 行（滚轮 / 任意键）"), w))
 end
 
 local function nl()
@@ -63,6 +136,7 @@ local sw = function(s)
       local cw = chw(c)
       if cx + cw - 1 > w then nl() end
       g.set(cx, cy, c)
+      sbPut(cx, cy, c, cw)
       cx = cx + cw
     end
   end
@@ -76,6 +150,7 @@ end
 L = function()
   g.fill(1, 1, w, h, " ")
   cx, cy = 1, 1
+  sbClear()
 end
 
 local HOME = fs
@@ -198,6 +273,7 @@ I = function()
     while cleared < oldw do
       if x2 > w then x2 = 1 y2 = y2 + 1 end
       g.set(x2, y2, " ")
+      sbPut(x2, y2, " ", 1)
       x2 = x2 + 1
       cleared = cleared + 1
     end
@@ -209,6 +285,7 @@ I = function()
       local cwd = chw(c)
       if x2 + cwd - 1 > w then x2 = 1 y2 = y2 + 1 end
       g.set(x2, y2, c)
+      sbPut(x2, y2, c, cwd)
       x2 = x2 + cwd
       neww = neww + cwd
     end
@@ -217,10 +294,25 @@ I = function()
     showcur(true)
   end
 
+  off = 0
   redraw()
   while true do
-    local ev, _, c, k = computer.pullSignal()
-    if ev == "key_down" then
+    local ev, _, c, k, extra = computer.pullSignal()
+    if ev == "scroll" then
+      local d = tonumber(extra) or 1
+      local maxOff = #HISTR
+      local n = off + d * 3
+      if n < 0 then n = 0 elseif n > maxOff then n = maxOff end
+      if n ~= off then
+        if off == 0 then showcur(false) end
+        off = n
+        if off > 0 then sbShow() else sbRender(0) end
+      end
+    elseif ev == "key_down" then
+      if off > 0 then
+        off = 0
+        sbRender(0)
+      end
       showcur(false)
       if k == 28 then
         W"\n"
