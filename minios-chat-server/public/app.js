@@ -46,6 +46,7 @@ const state = {
   authModal: null,
   setupStatus: null,
   feedLoading: false,
+  feedError: null,
   admin: {
     tab: 'users',
     stats: null,
@@ -211,7 +212,7 @@ async function refreshView() {
   try {
     if (state.view === 'feed') {
       if (!isLoggedIn() && state.feedScope !== 'all' && state.feedScope !== 'public') state.feedScope = 'all';
-      if (!state.posts.length) {
+      if (!state.posts.length && !state.feedError) {
         state.feedLoading = true;
         renderFeed();
       }
@@ -249,7 +250,12 @@ async function refreshView() {
     }
   } catch (e) {
     state.feedLoading = false;
-    toast(errorText(e), 'error');
+    if (state.view === 'feed') {
+      state.feedError = errorText(e);
+      renderFeed();
+    } else {
+      renderErrorState('网络连接失败', errorText(e), () => refreshView());
+    }
   }
 }
 
@@ -277,6 +283,81 @@ function renderForbidden(message) {
     <p>${esc(message)}</p>
     <button class="btn primary" onclick="window.location.reload()">刷新权限</button>
   </div>`;
+}
+
+function errorWindowHtml(code, title, message, detail, prefix = 'err') {
+  return `<div class="error-page-wrap">
+    <section class="card error-window" role="alert" aria-live="assertive">
+      <div class="window-bar">
+        <div class="window-dots"><i class="dot-a"></i><i class="dot-b"></i><i class="dot-c"></i></div>
+        <span class="window-title">MINIOS_SOCIAL / NETWORK_ERR.LOG</span>
+        <span class="badge dark">${esc(code)}</span>
+      </div>
+      <div class="error-body">
+        <div class="error-art">
+          <div class="error-code">${esc(code)}</div>
+          <div class="error-stamp">NETWORK<br>ERROR</div>
+        </div>
+        <div class="kicker">CONNECTION / NETWORK</div>
+        <h2>${esc(title)}</h2>
+        <p>${esc(message)}</p>
+        ${detail ? `<div class="error-detail">${esc(detail)}</div>` : ''}
+        <div class="error-actions">
+          <button class="btn primary" id="${prefix}-retry" type="button">重新连接</button>
+          <button class="btn" id="${prefix}-home" type="button">回到动态</button>
+          <button class="btn ghost" id="${prefix}-reload" type="button">重新加载页面</button>
+        </div>
+      </div>
+    </section>
+  </div>`;
+}
+
+function renderErrorState(title, message, retry) {
+  main.onclick = null;
+  main.innerHTML = errorWindowHtml('ERR', title, message, '无法连接到 MiniOS Social 服务器，请检查网络连接后重试。', 'err');
+  const retryBtn = $('#err-retry');
+  if (retryBtn) retryBtn.onclick = () => { if (retry) retry(); else refreshView(); };
+  const homeBtn = $('#err-home');
+  if (homeBtn) homeBtn.onclick = () => setView('feed');
+  const reloadBtn = $('#err-reload');
+  if (reloadBtn) reloadBtn.onclick = () => window.location.reload();
+}
+
+async function retryNetwork(btn) {
+  const oldText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '正在重连...'; }
+  try {
+    const res = await fetch(API + '/health', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    hideOfflineOverlay();
+    refreshView();
+    toast('网络已恢复', 'success');
+  } catch {
+    if (btn) { btn.disabled = false; btn.textContent = oldText || '重新连接'; }
+    toast('仍然无法连接服务器，请检查网络', 'error');
+  }
+}
+
+function showOfflineOverlay() {
+  let el = $('#net-overlay');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'net-overlay';
+    el.className = 'net-overlay';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `<div class="net-backdrop"></div>${errorWindowHtml('OFFLINE', '网络连接中断', '设备当前处于离线状态，无法加载或同步 MiniOS Social 的内容。', '请检查网络连接，恢复后点击重新连接。', 'net')}`;
+  const retryBtn = el.querySelector('#net-retry');
+  if (retryBtn) retryBtn.onclick = () => retryNetwork(retryBtn);
+  const homeBtn = el.querySelector('#net-home');
+  if (homeBtn) homeBtn.onclick = () => { hideOfflineOverlay(); setView('feed'); };
+  const reloadBtn = el.querySelector('#net-reload');
+  if (reloadBtn) reloadBtn.onclick = () => window.location.reload();
+}
+
+function hideOfflineOverlay() {
+  const el = $('#net-overlay');
+  if (el) el.remove();
 }
 
 // ---------- auth modal ----------
@@ -405,8 +486,10 @@ async function loadFeed() {
   try {
     const d = await api('/posts?scope=' + encodeURIComponent(state.feedScope) + '&limit=50');
     state.posts = d.posts || [];
+    state.feedError = null;
   } catch (e) {
     state.posts = [];
+    state.feedError = errorText(e);
     toast(errorText(e), 'error');
   }
 }
@@ -437,6 +520,14 @@ function postsHtml() {
   if (state.feedLoading) {
     return `<div class="card post skeleton-card"><div class="skeleton sk-avatar"></div><div class="grow"><div class="skeleton sk-line w40"></div><div class="skeleton sk-line w70"></div><div class="skeleton sk-line w90"></div></div></div>
       <div class="card post skeleton-card"><div class="skeleton sk-avatar"></div><div class="grow"><div class="skeleton sk-line w35"></div><div class="skeleton sk-line w80"></div><div class="skeleton sk-line w60"></div></div></div>`;
+  }
+  if (state.feedError) {
+    return `<div class="card error-state">
+      <div class="error-state-head"><span class="badge dark">NETWORK ERROR</span><span class="hint">动态加载失败</span></div>
+      <h3>网络连接失败</h3>
+      <p class="hint">${esc(state.feedError)}</p>
+      <div class="error-actions"><button class="btn primary" id="feed-retry" type="button">重新连接</button></div>
+    </div>`;
   }
   if (!state.posts.length) {
     return `<div class="card empty">${isLoggedIn() ? '还没有动态，来发布第一条吧。' : '还没有全服动态。登录后可以发布 Markdown 动态。'}</div>`;
@@ -563,6 +654,15 @@ function renderFeed() {
     };
   });
   $('#feed-refresh').onclick = () => refreshView();
+  const feedRetry = $('#feed-retry');
+  if (feedRetry) {
+    feedRetry.onclick = () => {
+      state.feedError = null;
+      state.feedLoading = true;
+      renderFeed();
+      refreshView();
+    };
+  }
 
   if ($('#rail-account-btn')) $('#rail-account-btn').onclick = () => setView('account');
   if ($('#rail-mine-btn')) {
@@ -758,7 +858,7 @@ async function loadChats(silent = false) {
     const d = await api('/chats');
     state.chats = d.chats || [];
   } catch (e) {
-    if (!silent) toast(errorText(e), 'error');
+    if (!silent) throw e;
   }
 }
 
@@ -767,7 +867,7 @@ async function loadGroups(silent = false) {
     const d = await api('/groups');
     state.groups = d.groups || [];
   } catch (e) {
-    if (!silent) toast(errorText(e), 'error');
+    if (!silent) throw e;
   }
 }
 
@@ -880,9 +980,13 @@ function renderChats() {
     };
   });
   $('#chat-refresh').onclick = async () => {
-    if (state.chatTab === 'private') await loadChats();
-    else await loadGroups();
-    renderChats();
+    try {
+      if (state.chatTab === 'private') await loadChats();
+      else await loadGroups();
+      renderChats();
+    } catch (e) {
+      renderErrorState('聊天加载失败', errorText(e), () => setView('chats'));
+    }
   };
   const list = $('#chat-list');
   if (list) {
@@ -1429,7 +1533,7 @@ async function loadAdminData() {
     const [statsResp] = await Promise.all([api('/admin/stats'), loadAdminTab()]);
     admin.stats = statsResp.stats || null;
   } catch (e) {
-    toast(errorText(e), 'error');
+    throw e;
   } finally {
     admin.loading = false;
   }
@@ -1542,9 +1646,13 @@ function renderAdmin() {
     <section class="card panel admin-panel" id="admin-panel">${adminTabHtml()}</section>`;
 
   $('#admin-refresh').onclick = async () => {
-    await loadAdminData();
-    renderAdmin();
-    toast('后台数据已刷新', 'success');
+    try {
+      await loadAdminData();
+      renderAdmin();
+      toast('后台数据已刷新', 'success');
+    } catch (e) {
+      renderErrorState('后台加载失败', errorText(e), () => setView('admin'));
+    }
   };
   $$('[data-admin-tab]').forEach((b) => {
     b.onclick = async () => {
@@ -1637,8 +1745,19 @@ document.addEventListener('keydown', (e) => {
   if (state.modal) closeModal();
 });
 
+window.addEventListener('offline', () => {
+  toast('网络已断开', 'warn');
+  showOfflineOverlay();
+});
+window.addEventListener('online', () => {
+  hideOfflineOverlay();
+  toast('网络已恢复', 'success');
+  refreshView();
+});
+
 updateChrome();
 setView('feed');
+if (navigator.onLine === false) showOfflineOverlay();
 
 // Refresh role/name in the background so promoted accounts unlock the admin nav
 // without blocking first paint.

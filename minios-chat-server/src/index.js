@@ -1,5 +1,7 @@
 // MiniOS Chat / social backend for Cloudflare Workers + D1.
 
+import { renderErrorPage } from './error-page.js';
+
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
@@ -18,6 +20,44 @@ function json(data, status = 200) {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8', ...CORS },
   });
+}
+
+function wantsHtml(request) {
+  if (request.method !== 'GET') return false;
+  const accept = request.headers.get('accept') || '';
+  return accept.includes('text/html') || accept.includes('application/xhtml+xml');
+}
+
+function errorPageResponse(request, status, code, title, message, detail = '') {
+  const url = new URL(request.url);
+  let base = '/';
+  if (url.pathname === '/chat' || url.pathname.startsWith('/chat/')) base = '/chat/';
+  const html = renderErrorPage({
+    status,
+    code,
+    title,
+    message,
+    detail,
+    path: url.pathname + url.search,
+    base,
+  });
+  return new Response(html, {
+    status,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    },
+  });
+}
+
+function errorTitleFor(status) {
+  if (status === 400) return '请求出了点小问题';
+  if (status === 401) return '需要先登录';
+  if (status === 403) return '这里不对你开放';
+  if (status === 404) return '页面走丢了';
+  if (status === 409) return '内容发生了冲突';
+  return '请求没有成功';
 }
 
 function fail(message, status = 400) {
@@ -1088,10 +1128,15 @@ async function serveAsset(request, env, assetPath) {
 
 async function route(request, env) {
   const url = new URL(request.url);
+  const method = request.method.toUpperCase();
+  if ((method === 'GET' || method === 'HEAD') && url.pathname === '/chat') {
+    const target = new URL(request.url);
+    target.pathname = '/chat/';
+    return Response.redirect(target.toString(), 308);
+  }
   let path = url.pathname.replace(/\/+$/, '') || '/';
   if (path === '/chat') path = '/';
   else if (path.startsWith('/chat/')) path = path.slice(5);
-  const method = request.method.toUpperCase();
 
   if (method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
@@ -1198,6 +1243,16 @@ async function route(request, env) {
   m = path.match(/^\/admin\/comments\/(\d+)\/delete$/);
   if (m && method === 'POST') return await handleAdminDeleteComment(env, me, parseId(m[1]));
 
+  if (wantsHtml(request)) {
+    return errorPageResponse(
+      request,
+      404,
+      '404',
+      '页面走丢了',
+      '这个地址不存在，可能是链接写错了，或者内容已经被移动。',
+      'GET ' + url.pathname + url.search
+    );
+  }
   return fail('not found', 404);
 }
 
@@ -1206,8 +1261,30 @@ export default {
     try {
       return await route(request, env);
     } catch (e) {
-      if (e instanceof ApiError) return fail(e.message, e.status);
+      if (e instanceof ApiError) {
+        if (wantsHtml(request) && e.status >= 400) {
+          return errorPageResponse(
+            request,
+            e.status,
+            String(e.status),
+            errorTitleFor(e.status),
+            e.message,
+            'GET ' + new URL(request.url).pathname
+          );
+        }
+        return fail(e.message, e.status);
+      }
       console.error(e);
+      if (wantsHtml(request)) {
+        return errorPageResponse(
+          request,
+          500,
+          '500',
+          '服务器开小差了',
+          '服务暂时不可用，请稍后重试。',
+          'INTERNAL_SERVER_ERROR'
+        );
+      }
       return fail('server error', 500);
     }
   },
