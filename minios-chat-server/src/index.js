@@ -185,26 +185,53 @@ async function handleRegister(request, env) {
   const body = await readBody(request);
   const username = cleanUsername(body.username);
   const password = cleanPassword(body.password);
+  const existing = await env.DB.prepare(
+    'SELECT uid FROM users WHERE username = ? COLLATE NOCASE'
+  ).bind(username).first();
+  if (existing) throw new ApiError('account name already taken', 409);
   const salt = randomHex(16);
   const hash = await hashPassword(password, salt);
   const token = randomHex(32);
   const uid = await newUid(env);
   const now = Date.now();
-  await env.DB.prepare(
-    'INSERT INTO users (uid, username, password_hash, salt, token, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-  ).bind(uid, username, hash, salt, token, now).run();
+  try {
+    await env.DB.prepare(
+      'INSERT INTO users (uid, username, password_hash, salt, token, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(uid, username, hash, salt, token, now).run();
+  } catch (e) {
+    if (String(e && e.message ? e.message : e).toLowerCase().includes('unique')) {
+      throw new ApiError('account name already taken', 409);
+    }
+    throw e;
+  }
   return json({ ok: true, uid, username, token, created_at: now });
 }
 
 async function handleLogin(request, env) {
   const body = await readBody(request);
-  const uid = normUid(body.uid);
-  need(uid, 'uid required');
   const password = str(body.password);
-  const row = await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(uid).first();
-  if (!row) throw new ApiError('invalid uid or password', 401);
+  const hasAccount = body.username !== undefined || body.account !== undefined;
+  const account = hasAccount ? str(body.account !== undefined ? body.account : body.username).trim() : '';
+  const uidInput = normUid(body.uid);
+  let row = null;
+  if (account) {
+    row = await env.DB.prepare(
+      'SELECT * FROM users WHERE username = ? COLLATE NOCASE'
+    ).bind(account).first();
+    if (!row) {
+      const asUid = normUid(account);
+      if (asUid) {
+        row = await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(asUid).first();
+      }
+    }
+  }
+  if (!row && uidInput) {
+    row = await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(uidInput).first();
+  }
+  if (!account && !uidInput) throw new ApiError('account name or uid required', 400);
+  if (!row) throw new ApiError('invalid account name, uid or password', 401);
   const hash = await hashPassword(password, row.salt);
-  if (hash !== row.password_hash) throw new ApiError('invalid uid or password', 401);
+  if (hash !== row.password_hash) throw new ApiError('invalid account name, uid or password', 401);
   return json({
     ok: true,
     uid: row.uid,

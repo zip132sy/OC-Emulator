@@ -3,22 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1220">
-  <title>MiniOS Social</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230ea5e9'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='36' fill='white' font-family='sans-serif'%3E%E2%97%88%3C/text%3E%3C/svg%3E">
+  <meta name="theme-color" content="#f4efe4">
+  <title>MiniOS Social · 4KB 社交网络</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23172033'/%3E%3Crect x='10' y='10' width='44' height='44' rx='9' fill='%23ff5a36'/%3E%3Ctext x='32' y='45' text-anchor='middle' font-size='34' fill='%23172033' font-family='Georgia,serif' font-weight='bold'%3E%E2%97%88%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <div class="bg-glow"></div>
+  <div class="page-grid" aria-hidden="true"></div>
+  <div class="page-shape shape-a" aria-hidden="true"></div>
+  <div class="page-shape shape-b" aria-hidden="true"></div>
   <header class="topbar">
-    <div class="brand">
-      <span class="logo">◈</span>
-      <span class="brand-text">MiniOS <span>Social</span></span>
+    <div class="topbar-inner">
+      <button class="brand" id="brand-home" type="button" aria-label="返回动态">
+        <span class="brand-mark">◈</span>
+        <span class="brand-copy">
+          <span class="brand-title">MiniOS <em>Social</em></span>
+          <span class="brand-sub">4KB NETWORK · EST. 2026</span>
+        </span>
+      </button>
+      <nav id="nav" class="nav" aria-label="主导航"></nav>
+      <div id="account-pill" class="account-pill"></div>
     </div>
-    <nav id="nav" class="nav" aria-label="主导航"></nav>
-    <div id="account-pill" class="account-pill"></div>
   </header>
   <main id="main" class="container"></main>
+  <footer class="footer">
+    <span>MINIOS SOCIAL / DISPATCH</span>
+    <span>CLOUDFLARE WORKER + D1</span>
+    <span>MARKDOWN READY</span>
+  </footer>
   <div id="toast" class="toast" role="status"></div>
   <div id="modal-root"></div>
   <script type="module" src="./app.js"></script>

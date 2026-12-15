@@ -37,6 +37,7 @@ const state = {
   feedScope: 'all',
   posts: [],
   modal: null,
+  authModal: null,
   chatTab: 'private',
   chats: [],
   groups: [],
@@ -80,13 +81,13 @@ async function api(path, options = {}) {
   return data;
 }
 
-function toast(msg, type = 'info') {
+function toast(msg, type = 'info', duration = 2800) {
   const el = $('#toast');
   if (!el) return;
   el.textContent = msg;
   el.className = 'toast show ' + type;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = 'toast'; }, 2800);
+  toastTimer = setTimeout(() => { el.className = 'toast'; }, duration);
 }
 
 function fmtTime(ts) {
@@ -103,6 +104,16 @@ function fmtTime(ts) {
 function avatarChar(name) {
   const s = String(name || '?').trim();
   return (s ? s.charAt(0) : '?').toUpperCase();
+}
+
+function avatarClass(name) {
+  let h = 0;
+  for (const ch of String(name || '?')) h = (h * 31 + (ch.codePointAt(0) || 0)) >>> 0;
+  return 'c' + (h % 6);
+}
+
+function avatarHtml(name, extra = '') {
+  return `<div class="avatar ${avatarClass(name)} ${extra}">${esc(avatarChar(name))}</div>`;
 }
 
 function errorText(err) {
@@ -139,16 +150,17 @@ function updateChrome() {
     ['blocks', '黑名单'],
     ['account', '账号'],
   ];
-  nav.innerHTML = items.map(([key, label]) =>
-    `<button class="nav-btn ${state.view === key ? 'active' : ''}" data-view="${key}">${label}</button>`
+  nav.innerHTML = items.map(([key, label], idx) =>
+    `<button class="nav-btn ${state.view === key ? 'active' : ''}" data-view="${key}"><span class="nav-num">0${idx + 1}</span>${label}</button>`
   ).join('');
   if (isLoggedIn()) {
-    pill.innerHTML = `<button class="pill" id="pill-account" title="账号"><span class="avatar sm">${esc(avatarChar(state.user.username))}</span><span>${esc(state.user.username)}</span><span class="uid">${esc(state.user.uid)}</span></button><button class="btn ghost sm" id="pill-logout">退出</button>`;
+    pill.innerHTML = `<button class="account-chip" id="pill-account" title="账号设置">${avatarHtml(state.user.username, 'sm')}<span><span class="chip-name">${esc(state.user.username)}</span><span class="uid">${esc(state.user.uid)}</span></span></button><button class="icon-btn" id="pill-logout" title="退出登录" aria-label="退出登录">↪</button>`;
     $('#pill-account').onclick = () => setView('account');
     $('#pill-logout').onclick = () => logoutUser();
   } else {
-    pill.innerHTML = `<span class="pill guest-pill">访客</span><button class="btn primary sm" id="pill-login">登录 / 注册</button>`;
-    $('#pill-login').onclick = () => setView('account');
+    pill.innerHTML = `<button class="btn sm ghost" id="pill-login">登录</button><button class="btn sm primary" id="pill-register">注册</button>`;
+    $('#pill-login').onclick = () => openAuthModal('login');
+    $('#pill-register').onclick = () => openAuthModal('register');
   }
 }
 
@@ -188,8 +200,134 @@ async function refreshView() {
 }
 
 function renderGate(message) {
-  main.innerHTML = `<div class="card gate"><h2>需要登录</h2><p>${esc(message)}</p><button class="btn primary" id="gate-login">登录 / 注册</button></div>`;
-  $('#gate-login').onclick = () => setView('account');
+  main.onclick = null;
+  main.innerHTML = `<div class="card gate">
+    <div class="kicker" style="margin-bottom:8px">ACCESS RESTRICTED</div>
+    <h2>需要登录</h2>
+    <p>${esc(message)}</p>
+    <button class="btn primary" data-open-auth="login">登录 / 注册</button>
+  </div>`;
+}
+
+// ---------- auth modal ----------
+function openAuthModal(mode = 'login', loginMode = 'account') {
+  state.modal = null;
+  state.authModal = { mode, loginMode };
+  renderAuthModal();
+}
+
+function closeAuthModal() {
+  state.authModal = null;
+  modalRoot.innerHTML = '';
+}
+
+function finishAuth(data, isRegister) {
+  applySession(data);
+  closeAuthModal();
+  refreshView();
+  if (isRegister) {
+    toast('注册成功！你的 UID：' + data.uid + '（请保存，忘记账号名时可用 UID 登录）', 'success', 5400);
+  } else {
+    toast('登录成功，欢迎 ' + data.username, 'success');
+  }
+}
+
+function renderAuthModal() {
+  if (!state.authModal) { modalRoot.innerHTML = ''; return; }
+  const { mode, loginMode } = state.authModal;
+  const isLogin = mode !== 'register';
+  const loginForm = `<h2 class="auth-heading">${loginMode === 'uid' ? '用 UID 找回' : '欢迎回来'}</h2>
+    <p class="auth-sub">${loginMode === 'uid' ? '忘记账号名？输入 UID 和密码即可辅助登录。' : '使用唯一的账号名和密码登录。'}</p>
+    <form id="login-form" class="form-stack">
+      <div class="field">
+        <label for="login-account">${loginMode === 'uid' ? 'UID（辅助验证）' : '账号名'}</label>
+        <input id="login-account" class="input" placeholder="${loginMode === 'uid' ? '输入 UID，例如 U1A2B3C4D' : '输入账号名'}" autocomplete="username">
+      </div>
+      <div class="field">
+        <label for="login-password">密码</label>
+        <input id="login-password" type="password" class="input" placeholder="输入密码" autocomplete="current-password">
+      </div>
+      <button class="btn primary full" type="submit">登录</button>
+    </form>
+    <div class="auth-switch-line"><button class="link-btn" id="auth-toggle-mode" type="button">${loginMode === 'uid' ? '使用账号名登录' : '忘记账号名？改用 UID 登录'}</button></div>
+    <div class="auth-note"><b>规则：</b>账号名唯一。UID 仅在忘记账号名时作为辅助登录凭证。</div>`;
+
+  const registerForm = `<h2 class="auth-heading">创建账号</h2>
+    <p class="auth-sub">账号名唯一，注册后会分配你的唯一 UID。</p>
+    <form id="register-form" class="form-stack">
+      <div class="field">
+        <label for="reg-username">账号名（唯一）</label>
+        <input id="reg-username" class="input" maxlength="32" placeholder="1-32 个字符，不能与其他账号重复" autocomplete="username">
+      </div>
+      <div class="field">
+        <label for="reg-password">密码</label>
+        <input id="reg-password" type="password" class="input" placeholder="4-64 个字符" autocomplete="new-password">
+      </div>
+      <div class="field">
+        <label for="reg-password2">确认密码</label>
+        <input id="reg-password2" type="password" class="input" placeholder="再次输入密码" autocomplete="new-password">
+      </div>
+      <button class="btn primary full" type="submit">注册并登录</button>
+    </form>
+    <div class="auth-note"><b>请记住：</b>注册成功后会显示唯一 UID，请妥善保存。忘记账号名时可用 UID + 密码登录。</div>`;
+
+  modalRoot.innerHTML = `<div class="modal-backdrop" data-close></div>
+    <div class="modal auth-modal card" role="dialog" aria-modal="true" aria-label="${isLogin ? '登录' : '注册'}">
+      <div class="window-bar">
+        <div class="window-dots"><i class="dot-a"></i><i class="dot-b"></i><i class="dot-c"></i></div>
+        <span class="window-title">AUTH.EXE — ${isLogin ? 'LOGIN' : 'REGISTER'}</span>
+        <button class="icon-btn" data-close aria-label="关闭">✕</button>
+      </div>
+      <div class="auth-body">
+        <div class="auth-tabs">
+          <button class="auth-tab ${isLogin ? 'active' : ''}" data-auth-mode="login" type="button">登录</button>
+          <button class="auth-tab ${!isLogin ? 'active' : ''}" data-auth-mode="register" type="button">注册</button>
+        </div>
+        ${isLogin ? loginForm : registerForm}
+      </div>
+    </div>`;
+
+  $$('[data-close]', modalRoot).forEach((el) => { el.onclick = closeAuthModal; });
+  $$('[data-auth-mode]', modalRoot).forEach((b) => {
+    b.onclick = () => openAuthModal(b.dataset.authMode, 'account');
+  });
+  if ($('#auth-toggle-mode')) {
+    $('#auth-toggle-mode').onclick = () => openAuthModal('login', loginMode === 'uid' ? 'account' : 'uid');
+  }
+  if ($('#login-form')) {
+    $('#login-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const ident = ($('#login-account').value || '').trim();
+      const password = $('#login-password').value || '';
+      if (!ident) { toast(loginMode === 'uid' ? '请输入 UID' : '请输入账号名', 'warn'); return; }
+      if (!password) { toast('请输入密码', 'warn'); return; }
+      try {
+        const body = loginMode === 'uid'
+          ? { uid: ident.toUpperCase(), password }
+          : { username: ident, password };
+        const d = await api('/login', { method: 'POST', body });
+        finishAuth(d, false);
+      } catch (err) { toast(errorText(err), 'error'); }
+    };
+  }
+  if ($('#register-form')) {
+    $('#register-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const username = ($('#reg-username').value || '').trim();
+      const p1 = $('#reg-password').value || '';
+      const p2 = $('#reg-password2').value || '';
+      if (!username) { toast('请输入账号名', 'warn'); return; }
+      if (p1 !== p2) { toast('两次输入的密码不一致', 'warn'); return; }
+      try {
+        const d = await api('/register', { method: 'POST', body: { username, password: p1 } });
+        finishAuth(d, true);
+      } catch (err) { toast(errorText(err), 'error'); }
+    };
+  }
+  setTimeout(() => {
+    const first = $('#login-account') || $('#reg-username');
+    if (first) first.focus();
+  }, 0);
 }
 
 // ---------- feed ----------
@@ -207,13 +345,13 @@ function postCardHtml(p) {
   const vis = p.visibility === 'friends' ? '好友可见' : '全服可见';
   return `<article class="card post" data-id="${Number(p.id)}">
     <div class="post-head">
-      <div class="avatar">${esc(avatarChar(p.username))}</div>
+      ${avatarHtml(p.username)}
       <div class="grow">
         <div class="post-author">${esc(p.username)} <span class="uid">${esc(p.uid)}</span></div>
         <div class="post-meta">
           <span class="badge ${p.visibility === 'friends' ? 'friends' : 'public'}">${vis}</span>
           <span>${fmtTime(p.created_at)}</span>
-          ${p.mine ? '<span class="badge">我的</span>' : ''}
+          ${p.mine ? '<span class="badge mine">我的</span>' : ''}
         </div>
       </div>
     </div>
@@ -227,12 +365,60 @@ function postCardHtml(p) {
 
 function postsHtml() {
   if (!state.posts.length) {
-    return `<div class="card empty">${isLoggedIn() ? '还没有动态，来发布第一条吧。' : '还没有全服动态。登录后可以发布动态。'}</div>`;
+    return `<div class="card empty">${isLoggedIn() ? '还没有动态，来发布第一条吧。' : '还没有全服动态。登录后可以发布 Markdown 动态。'}</div>`;
   }
   return state.posts.map(postCardHtml).join('');
 }
 
+function railHtml() {
+  const account = isLoggedIn()
+    ? `<section class="card rail-card">
+        <div class="rail-kicker">ACCOUNT / MEMBER</div>
+        <div class="rail-account">
+          ${avatarHtml(state.user.username)}
+          <div class="grow">
+            <div class="name">${esc(state.user.username)}</div>
+            <div class="uid">UID ${esc(state.user.uid)}</div>
+          </div>
+        </div>
+        <div class="rail-actions">
+          <button class="btn sm" id="rail-account-btn">账号设置</button>
+          <button class="btn sm ghost" id="rail-mine-btn">我的动态</button>
+        </div>
+      </section>`
+    : `<section class="card rail-card">
+        <div class="rail-kicker">ACCOUNT / GUEST</div>
+        <h3>访客通行证</h3>
+        <p>访客可以阅读全服公开动态。登录后可以发布 Markdown 动态、评论、点赞、私聊和群聊。</p>
+        <div class="rail-actions">
+          <button class="btn sm" data-open-auth="login">登录</button>
+          <button class="btn sm primary" data-open-auth="register">注册账号</button>
+        </div>
+      </section>`;
+  return `${account}
+    <section class="card rail-card">
+      <div class="rail-kicker">MARKDOWN / 速查</div>
+      <h3>写点有格式的</h3>
+      <div class="md-cheats">
+        <code># 标题</code>
+        <code>**粗体**</code>
+        <code>*斜体*</code>
+        <code>[链接](url)</code>
+        <code>&gt; 引用</code>
+        <code>- 列表</code>
+        <code>&#96;行内代码&#96;</code>
+        <code>&#96;&#96;&#96;代码块&#96;&#96;&#96;</code>
+      </div>
+    </section>
+    <section class="card rail-card rail-note">
+      <div class="rail-kicker">ACCOUNT RULE</div>
+      <h3>账号名唯一</h3>
+      <p>登录使用账号名 + 密码。如果忘记账号名，可以用 <b>UID + 密码</b> 辅助登录。</p>
+    </section>`;
+}
+
 function renderFeed() {
+  main.onclick = null;
   const scopes = isLoggedIn()
     ? [['all', '全部'], ['public', '全服'], ['friends', '好友'], ['mine', '我的']]
     : [['all', '全部'], ['public', '全服']];
@@ -244,28 +430,53 @@ function renderFeed() {
 
   const composer = isLoggedIn()
     ? `<form id="post-form" class="card composer">
-        <textarea id="post-content" class="input" rows="3" maxlength="1000" placeholder="分享新鲜事... 支持 Markdown：粗体、斜体、列表、引用、代码块、链接、图片"></textarea>
+        <div class="composer-top">
+          <span class="composer-label">NEW POST</span>
+          <span class="composer-hint">MARKDOWN SUPPORTED</span>
+        </div>
+        <textarea id="post-content" class="input" rows="3" maxlength="1000" placeholder="分享新鲜事... 支持 Markdown：标题、粗体、斜体、列表、引用、代码块、链接、图片"></textarea>
         <div id="post-preview" class="md preview hidden"></div>
         <div class="composer-foot">
           <div class="left">
-            <select id="post-vis" class="input">
+            <select id="post-vis" class="input" aria-label="可见范围">
               <option value="public">全服可见</option>
               <option value="friends">仅好友可见</option>
             </select>
             <button type="button" class="btn ghost sm" id="preview-btn">预览 Markdown</button>
           </div>
-          <button class="btn primary" type="submit">发布</button>
+          <button class="btn primary" type="submit">发布动态</button>
         </div>
       </form>`
     : `<div class="card guest-cta">
-        <div><strong>访客模式</strong><div class="muted">可以浏览全服动态和评论；登录后可以发动态、评论、点赞、聊天和添加好友。</div></div>
-        <button class="btn primary" id="guest-login">登录 / 注册</button>
+        <div><strong>访客模式</strong><p class="hint" style="margin:3px 0 0;color:var(--ink-2)">可以浏览全服公开动态和评论。登录后可以发动态、评论、点赞、聊天和添加好友。</p></div>
+        <div class="cta-actions">
+          <button class="btn" data-open-auth="login">登录</button>
+          <button class="btn primary" data-open-auth="register">注册账号</button>
+        </div>
       </div>`;
 
-  main.innerHTML = `<div class="feed-head">
-    <div class="tabs">${tabs}</div>
-    <button class="btn ghost sm" id="feed-refresh">刷新</button>
-  </div>${composer}<div id="post-list" class="post-list">${postsHtml()}</div>`;
+  main.innerHTML = `<section class="masthead">
+      <div class="masthead-copy">
+        <div class="eyebrow"><span class="live-dot"></span> LIVE DISPATCH · ${isLoggedIn() ? 'MEMBER EDITION' : 'GUEST EDITION'}</div>
+        <h1>把想法，<em>贴到网上。</em></h1>
+        <p>MiniOS Social 是一个为 4KB 电脑准备的迷你社交网络。支持 Markdown、动态、好友、群聊与私聊。</p>
+      </div>
+      <div class="issue-stamp" aria-hidden="true"><span>ISSUE</span><b>04KB</b><small>MINIOS / SOCIAL</small></div>
+    </section>
+    <div class="feed-layout">
+      <div class="feed-main">
+        <div class="feed-toolbar">
+          <div class="tabs">${tabs}</div>
+          <div class="row">
+            <span class="feed-count">${state.posts.length} 条动态</span>
+            <button class="btn ghost sm" id="feed-refresh">刷新</button>
+          </div>
+        </div>
+        ${composer}
+        <div id="post-list" class="post-list">${postsHtml()}</div>
+      </div>
+      <aside class="rail">${railHtml()}</aside>
+    </div>`;
 
   $$('#main [data-scope]').forEach((b) => {
     b.onclick = async () => {
@@ -275,7 +486,15 @@ function renderFeed() {
     };
   });
   $('#feed-refresh').onclick = () => refreshView();
-  if ($('#guest-login')) $('#guest-login').onclick = () => setView('account');
+
+  if ($('#rail-account-btn')) $('#rail-account-btn').onclick = () => setView('account');
+  if ($('#rail-mine-btn')) {
+    $('#rail-mine-btn').onclick = async () => {
+      state.feedScope = 'mine';
+      await loadFeed();
+      renderFeed();
+    };
+  }
 
   if ($('#post-form')) {
     const ta = $('#post-content');
@@ -316,7 +535,7 @@ function renderFeed() {
 async function likeFromFeed(id, btn) {
   if (!isLoggedIn()) {
     toast('访客不能点赞，请先登录或注册', 'warn');
-    setView('account');
+    openAuthModal('login');
     return;
   }
   const p = state.posts.find((x) => String(x.id) === String(id));
@@ -337,6 +556,7 @@ async function likeFromFeed(id, btn) {
 
 // ---------- post modal ----------
 async function openPostModal(id) {
+  state.authModal = null;
   try {
     const d = await api('/posts/' + encodeURIComponent(id));
     state.modal = { post: d.post, comments: d.comments || [] };
@@ -373,17 +593,21 @@ function renderPostModal() {
         <textarea id="modal-comment" class="input" rows="2" maxlength="500" placeholder="写下评论... 支持 Markdown"></textarea>
         <div class="row end"><button class="btn primary sm" type="submit">发表评论</button></div>
       </form>`
-    : `<div class="hint">登录后可以评论和点赞。 <button class="btn primary sm" id="modal-login">登录 / 注册</button></div>`;
+    : `<div class="auth-note">登录后可以评论和点赞。 <button class="btn primary sm" id="modal-login" type="button" style="margin-left:6px">登录 / 注册</button></div>`;
 
   modalRoot.innerHTML = `<div class="modal-backdrop" data-close></div>
     <div class="modal card" role="dialog" aria-modal="true">
-      <div class="modal-head"><h3>动态 #${Number(post.id)}</h3><button class="icon-btn" data-close aria-label="关闭">✕</button></div>
+      <div class="window-bar">
+        <div class="window-dots"><i class="dot-a"></i><i class="dot-b"></i><i class="dot-c"></i></div>
+        <span class="window-title">POST_#${Number(post.id)}.MD</span>
+        <button class="icon-btn" data-close aria-label="关闭">✕</button>
+      </div>
       <div class="modal-body">
         <div class="post-head">
-          <div class="avatar">${esc(avatarChar(post.username))}</div>
+          ${avatarHtml(post.username)}
           <div class="grow">
             <div class="post-author">${esc(post.username)} <span class="uid">${esc(post.uid)}</span></div>
-            <div class="post-meta"><span class="badge ${post.visibility === 'friends' ? 'friends' : 'public'}">${vis}</span><span>${fmtTime(post.created_at)}</span>${post.mine ? '<span class="badge">我的</span>' : ''}</div>
+            <div class="post-meta"><span class="badge ${post.visibility === 'friends' ? 'friends' : 'public'}">${vis}</span><span>${fmtTime(post.created_at)}</span>${post.mine ? '<span class="badge mine">我的</span>' : ''}</div>
           </div>
         </div>
         <div class="post-body md">${renderMarkdown(post.content)}</div>
@@ -391,8 +615,8 @@ function renderPostModal() {
           <button class="btn ghost sm like-btn ${post.liked ? 'liked' : ''}" id="modal-like">${post.liked ? '♥' : '♡'} ${Number(post.like_count) || 0}</button>
           ${post.mine ? '<button class="btn danger sm" id="modal-delete">删除动态</button>' : ''}
         </div>
-        <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
-        <h4 style="margin:0 0 4px">评论 (${comments.length})</h4>
+        <hr class="modal-divider">
+        <h3 style="margin:0 0 4px;font-family:var(--font-display);font-size:22px">评论 (${comments.length})</h3>
         <div class="comment-list">${commentHtml}</div>
         ${commentForm}
       </div>
@@ -403,7 +627,7 @@ function renderPostModal() {
     $('#modal-login').onclick = () => {
       state.modal = null;
       modalRoot.innerHTML = '';
-      setView('account');
+      openAuthModal('login');
     };
   }
   if ($('#modal-like')) {
@@ -412,7 +636,7 @@ function renderPostModal() {
         toast('访客不能点赞，请先登录或注册', 'warn');
         state.modal = null;
         modalRoot.innerHTML = '';
-        setView('account');
+        openAuthModal('login');
         return;
       }
       try {
@@ -544,22 +768,30 @@ function chatPanelHtml() {
 }
 
 function renderChats() {
-  main.innerHTML = `<div class="feed-head">
-    <div class="tabs">
-      <button class="tab ${state.chatTab === 'private' ? 'active' : ''}" data-chattab="private">私聊</button>
-      <button class="tab ${state.chatTab === 'groups' ? 'active' : ''}" data-chattab="groups">群聊</button>
+  main.onclick = null;
+  main.innerHTML = `<div class="page-head">
+      <div>
+        <div class="kicker">CHAT / PRIVATE &amp; GROUPS</div>
+        <h1>聊天<em>室</em></h1>
+        <p>私聊和群聊消息支持 Markdown，并自动刷新。群聊可添加成员或退出。</p>
+      </div>
+      <div class="row">
+        <div class="tabs">
+          <button class="tab ${state.chatTab === 'private' ? 'active' : ''}" data-chattab="private">私聊</button>
+          <button class="tab ${state.chatTab === 'groups' ? 'active' : ''}" data-chattab="groups">群聊</button>
+        </div>
+        <button class="btn ghost sm" id="chat-refresh">刷新</button>
+      </div>
     </div>
-    <button class="btn ghost sm" id="chat-refresh">刷新</button>
-  </div>
-  <div class="chat-layout">
-    <aside class="card chat-sidebar">
-      <div class="sidebar-head">${state.chatTab === 'private'
-        ? `<div class="row"><input id="new-chat-uid" class="input grow" placeholder="对方 UID"><button class="btn primary sm" id="new-chat-btn">开始私聊</button></div>`
-        : `<div class="row"><input id="new-group-name" class="input grow" maxlength="40" placeholder="新群名称"><button class="btn primary sm" id="new-group-btn">创建群聊</button></div>`}</div>
-      <div id="chat-list" class="chat-list">${chatListHtml()}</div>
-    </aside>
-    <section class="card chat-panel" id="chat-panel">${chatPanelHtml()}</section>
-  </div>`;
+    <div class="chat-layout">
+      <aside class="card chat-sidebar">
+        <div class="sidebar-head">${state.chatTab === 'private'
+          ? `<div class="row"><input id="new-chat-uid" class="input grow" placeholder="对方 UID"><button class="btn primary sm" id="new-chat-btn">开始私聊</button></div>`
+          : `<div class="row"><input id="new-group-name" class="input grow" maxlength="40" placeholder="新群名称"><button class="btn primary sm" id="new-group-btn">创建群聊</button></div>`}</div>
+        <div id="chat-list" class="chat-list">${chatListHtml()}</div>
+      </aside>
+      <section class="card chat-panel" id="chat-panel">${chatPanelHtml()}</section>
+    </div>`;
 
   $$('[data-chattab]').forEach((b) => {
     b.onclick = () => {
@@ -785,11 +1017,12 @@ async function loadFriends() {
 }
 
 function renderFriends() {
+  main.onclick = null;
   const { friends, incoming, outgoing } = state.friendData;
   let searchHtml = '';
   if (state.friendSearchUsers !== null) {
     if (!state.friendSearchUsers.length) {
-      searchHtml = `<div class="empty">没有找到用户</div>`;
+      searchHtml = `<div class="empty" style="margin-top:12px">没有找到用户</div>`;
     } else {
       searchHtml = `<div class="search-results list">${state.friendSearchUsers.map((u) => `<div class="list-item">
         <div class="who"><div class="name">${esc(u.username)}</div><div class="uid">${esc(u.uid)}</div></div>
@@ -801,37 +1034,44 @@ function renderFriends() {
       <div class="who"><div class="name">${esc(u.username)}</div><div class="uid">${esc(u.uid)}</div></div>
       <button class="btn sm ${cls}" data-friend-action="${action}" data-uid="${esc(u.uid)}">${label}</button>
     </div>`;
-  main.innerHTML = `<div class="grid-2">
-    <section class="card panel">
-      <h3 style="margin-top:0">添加好友</h3>
-      <form id="friend-search-form" class="row">
-        <input id="friend-search" class="input grow" placeholder="搜索用户名或 UID" value="${esc(state.friendSearchQuery)}">
-        <button class="btn primary" type="submit">搜索</button>
-      </form>
-      ${searchHtml}
-      <p class="hint">用户名可以重复，请核对 UID 后再发送好友申请。</p>
-    </section>
-    <section class="card panel">
-      <h3 style="margin-top:0">我的好友 (${friends.length})</h3>
-      <div class="list">${friends.length ? friends.map((f) => friendItem(f, 'remove', '删除', 'danger')).join('') : '<div class="empty">还没有好友</div>'}</div>
-    </section>
-    <section class="card panel">
-      <h3 style="margin-top:0">收到的申请 (${incoming.length})</h3>
-      <div class="list">${incoming.length ? incoming.map((r) => `<div class="list-item">
-        <div class="who"><div class="name">${esc(r.username)}</div><div class="uid">${esc(r.uid)}</div></div>
-        <div class="row"><button class="btn primary sm" data-friend-action="accept" data-uid="${esc(r.uid)}">接受</button><button class="btn danger sm" data-friend-action="reject" data-uid="${esc(r.uid)}">拒绝</button></div>
-      </div>`).join('') : '<div class="empty">没有待处理的申请</div>'}</div>
-    </section>
-    <section class="card panel">
-      <h3 style="margin-top:0">已发送的申请 (${outgoing.length})</h3>
-      <div class="list">${outgoing.length ? outgoing.map((r) => friendItem(r, 'cancel', '取消')).join('') : '<div class="empty">没有等待通过的申请</div>'}</div>
-    </section>
-  </div>`;
+  main.innerHTML = `<div class="page-head">
+      <div>
+        <div class="kicker">SOCIAL GRAPH / FRIENDS</div>
+        <h1>好友<em>名单</em></h1>
+        <p>通过唯一的账号名或 UID 搜索用户并发送申请。好友可以查看彼此的“仅好友可见”动态。</p>
+      </div>
+    </div>
+    <div class="grid-2">
+      <section class="card panel">
+        <h3>添加好友</h3>
+        <form id="friend-search-form" class="row">
+          <input id="friend-search" class="input grow" placeholder="搜索账号名或 UID" value="${esc(state.friendSearchQuery)}">
+          <button class="btn primary" type="submit">搜索</button>
+        </form>
+        ${searchHtml}
+        <p class="hint" style="margin-top:10px">账号名唯一；请核对 UID 后再发送好友申请。</p>
+      </section>
+      <section class="card panel">
+        <h3>我的好友 (${friends.length})</h3>
+        <div class="list">${friends.length ? friends.map((f) => friendItem(f, 'remove', '删除', 'danger')).join('') : '<div class="empty">还没有好友</div>'}</div>
+      </section>
+      <section class="card panel">
+        <h3>收到的申请 (${incoming.length})</h3>
+        <div class="list">${incoming.length ? incoming.map((r) => `<div class="list-item">
+          <div class="who"><div class="name">${esc(r.username)}</div><div class="uid">${esc(r.uid)}</div></div>
+          <div class="row"><button class="btn primary sm" data-friend-action="accept" data-uid="${esc(r.uid)}">接受</button><button class="btn danger sm" data-friend-action="reject" data-uid="${esc(r.uid)}">拒绝</button></div>
+        </div>`).join('') : '<div class="empty">没有待处理的申请</div>'}</div>
+      </section>
+      <section class="card panel">
+        <h3>已发送的申请 (${outgoing.length})</h3>
+        <div class="list">${outgoing.length ? outgoing.map((r) => friendItem(r, 'cancel', '取消')).join('') : '<div class="empty">没有等待通过的申请</div>'}</div>
+      </section>
+    </div>`;
 
   $('#friend-search-form').onsubmit = async (e) => {
     e.preventDefault();
     const q = ($('#friend-search').value || '').trim();
-    if (!q) { toast('请输入用户名或 UID', 'warn'); return; }
+    if (!q) { toast('请输入账号名或 UID', 'warn'); return; }
     try {
       const d = await api('/users?q=' + encodeURIComponent(q));
       state.friendSearchQuery = q;
@@ -870,37 +1110,45 @@ async function loadBlocks() {
 }
 
 function renderBlocks() {
+  main.onclick = null;
   let searchHtml = '';
   if (state.blockSearchUsers !== null) {
-    if (!state.blockSearchUsers.length) searchHtml = `<div class="empty">没有找到用户</div>`;
+    if (!state.blockSearchUsers.length) searchHtml = `<div class="empty" style="margin-top:12px">没有找到用户</div>`;
     else searchHtml = `<div class="search-results list">${state.blockSearchUsers.map((u) => `<div class="list-item">
       <div class="who"><div class="name">${esc(u.username)}</div><div class="uid">${esc(u.uid)}</div></div>
       <button class="btn danger sm" data-block-add="${esc(u.uid)}">拉黑</button>
     </div>`).join('')}</div>`;
   }
-  main.innerHTML = `<div class="grid-2">
-    <section class="card panel">
-      <h3 style="margin-top:0">添加黑名单</h3>
-      <form id="block-search-form" class="row">
-        <input id="block-search" class="input grow" placeholder="搜索用户名或 UID" value="${esc(state.blockSearchQuery)}">
-        <button class="btn primary" type="submit">搜索</button>
-      </form>
-      ${searchHtml}
-      <p class="hint">拉黑后双方互相看不到动态，并且不能评论、点赞、私聊或发送好友申请。</p>
-    </section>
-    <section class="card panel">
-      <h3 style="margin-top:0">黑名单 (${state.blocks.length})</h3>
-      <div class="list">${state.blocks.length ? state.blocks.map((b) => `<div class="list-item">
-        <div class="who"><div class="name">${esc(b.username)}</div><div class="uid">${esc(b.uid)}</div></div>
-        <button class="btn sm" data-unblock="${esc(b.uid)}">解除拉黑</button>
-      </div>`).join('') : '<div class="empty">黑名单为空</div>'}</div>
-    </section>
-  </div>`;
+  main.innerHTML = `<div class="page-head">
+      <div>
+        <div class="kicker">SAFETY / BLACKLIST</div>
+        <h1>黑名<em>单</em></h1>
+        <p>拉黑后双方互相看不到动态，且不能评论、点赞、私聊或发送好友申请。</p>
+      </div>
+    </div>
+    <div class="grid-2">
+      <section class="card panel">
+        <h3>添加黑名单</h3>
+        <form id="block-search-form" class="row">
+          <input id="block-search" class="input grow" placeholder="搜索账号名或 UID" value="${esc(state.blockSearchQuery)}">
+          <button class="btn primary" type="submit">搜索</button>
+        </form>
+        ${searchHtml}
+        <p class="hint" style="margin-top:10px">账号名唯一；拉黑不会删除已有聊天记录，但会阻止之后的互动。</p>
+      </section>
+      <section class="card panel">
+        <h3>黑名单 (${state.blocks.length})</h3>
+        <div class="list">${state.blocks.length ? state.blocks.map((b) => `<div class="list-item">
+          <div class="who"><div class="name">${esc(b.username)}</div><div class="uid">${esc(b.uid)}</div></div>
+          <button class="btn sm" data-unblock="${esc(b.uid)}">解除拉黑</button>
+        </div>`).join('') : '<div class="empty">黑名单为空</div>'}</div>
+      </section>
+    </div>`;
 
   $('#block-search-form').onsubmit = async (e) => {
     e.preventDefault();
     const q = ($('#block-search').value || '').trim();
-    if (!q) { toast('请输入用户名或 UID', 'warn'); return; }
+    if (!q) { toast('请输入账号名或 UID', 'warn'); return; }
     try {
       const d = await api('/users?q=' + encodeURIComponent(q));
       state.blockSearchQuery = q;
@@ -937,79 +1185,76 @@ async function loadProfile() {
 }
 
 function renderAccount() {
+  main.onclick = null;
   if (!isLoggedIn()) {
-    main.innerHTML = `<div class="auth-grid">
-      <section class="card panel">
-        <h2 style="margin-top:0">登录</h2>
-        <p class="hint">使用注册时获得的唯一 UID 和密码登录。</p>
-        <form id="login-form" class="form-stack">
-          <input id="login-uid" class="input" placeholder="UID（例如 U1A2B3C4D）" autocomplete="username">
-          <input id="login-password" type="password" class="input" placeholder="密码" autocomplete="current-password">
-          <button class="btn primary" type="submit">登录</button>
-        </form>
-      </section>
-      <section class="card panel">
-        <h2 style="margin-top:0">注册</h2>
-        <p class="hint">每个用户拥有唯一 UID，用户名可以重复。请妥善保存 UID 和密码。</p>
-        <form id="register-form" class="form-stack">
-          <input id="reg-username" class="input" maxlength="32" placeholder="用户名（1-32 字符）" autocomplete="username">
-          <input id="reg-password" type="password" class="input" placeholder="密码（4-64 字符）" autocomplete="new-password">
-          <input id="reg-password2" type="password" class="input" placeholder="确认密码" autocomplete="new-password">
-          <button class="btn primary" type="submit">注册并登录</button>
-        </form>
-      </section>
-    </div>`;
-    $('#login-form').onsubmit = async (e) => {
-      e.preventDefault();
-      const uid = ($('#login-uid').value || '').trim().toUpperCase();
-      const password = $('#login-password').value || '';
-      if (!uid || !password) { toast('请输入 UID 和密码', 'warn'); return; }
-      try {
-        const d = await api('/login', { method: 'POST', body: { uid, password } });
-        applySession(d);
-        toast('登录成功', 'success');
-        setView('feed');
-      } catch (err) { toast(errorText(err), 'error'); }
-    };
-    $('#register-form').onsubmit = async (e) => {
-      e.preventDefault();
-      const username = ($('#reg-username').value || '').trim();
-      const p1 = $('#reg-password').value || '';
-      const p2 = $('#reg-password2').value || '';
-      if (!username) { toast('请输入用户名', 'warn'); return; }
-      if (p1 !== p2) { toast('两次输入的密码不一致', 'warn'); return; }
-      try {
-        const d = await api('/register', { method: 'POST', body: { username, password: p1 } });
-        applySession(d);
-        toast('注册成功，你的 UID：' + d.uid, 'success');
-        setView('feed');
-      } catch (err) { toast(errorText(err), 'error'); }
-    };
+    main.innerHTML = `<div class="page-head">
+        <div>
+          <div class="kicker">ACCOUNT / ACCESS</div>
+          <h1>账号与<em>身份</em></h1>
+          <p>登录与注册均使用弹窗完成。登录使用账号名 + 密码，忘记账号名时可用 UID 辅助验证。</p>
+        </div>
+      </div>
+      <section class="card panel account-auth-landing">
+        <div class="account-head">
+          ${avatarHtml('?', 'lg c2')}
+          <div>
+            <h2>你正在以访客身份浏览</h2>
+            <div class="uid">GUEST SESSION · READ ONLY</div>
+          </div>
+        </div>
+        <p class="hint">访客可以查看全服公开动态和评论。登录后可以发布 Markdown 动态、评论、点赞、添加好友、私聊和群聊。</p>
+        <div class="auth-option-grid">
+          <div class="auth-option sun">
+            <div class="kicker">RETURNING</div>
+            <h3>登录</h3>
+            <p>使用账号名 + 密码登录；如果忘记账号名，可在弹窗中切换到 UID + 密码辅助登录。</p>
+            <button class="btn" data-open-auth="login">打开登录弹窗</button>
+          </div>
+          <div class="auth-option mint">
+            <div class="kicker">NEW HERE</div>
+            <h3>注册</h3>
+            <p>账号名唯一。注册后会分配唯一 UID，作为忘记账号名时的辅助登录凭证。</p>
+            <button class="btn primary" data-open-auth="register">打开注册弹窗</button>
+          </div>
+        </div>
+      </section>`;
     return;
   }
 
   const p = state.profile || { uid: state.user.uid, username: state.user.username, friends: 0, pending_friends: 0, blocks: 0 };
-  main.innerHTML = `<section class="card panel" style="max-width:620px;margin:0 auto">
-    <div class="account-head">
-      <div class="avatar lg">${esc(avatarChar(p.username))}</div>
-      <div><h2 style="margin:0">${esc(p.username)}</h2><div class="uid">UID: ${esc(p.uid)}</div></div>
+  main.innerHTML = `<div class="page-head">
+      <div>
+        <div class="kicker">ACCOUNT / PROFILE</div>
+        <h1>我的<em>账号</em></h1>
+        <p>账号名唯一；UID 唯一且不可修改，可用于忘记账号名时的辅助登录。</p>
+      </div>
     </div>
-    <div class="profile-stats">
-      <div class="stat"><b>${Number(p.friends) || 0}</b><span>好友</span></div>
-      <div class="stat"><b>${Number(p.pending_friends) || 0}</b><span>待处理申请</span></div>
-      <div class="stat"><b>${Number(p.blocks) || 0}</b><span>黑名单</span></div>
-    </div>
-    <form id="rename-form" class="row">
-      <input id="rename-input" class="input grow" maxlength="32" value="${esc(p.username)}" placeholder="新用户名">
-      <button class="btn" type="submit">修改用户名</button>
-    </form>
-    <p class="hint">UID 唯一且不可修改；用户名可以重复。</p>
-    <div class="row"><button class="btn danger" id="account-logout">退出登录</button></div>
-  </section>`;
+    <section class="card panel account-card">
+      <div class="account-head">
+        ${avatarHtml(p.username, 'lg')}
+        <div>
+          <h2>${esc(p.username)}</h2>
+          <div class="uid">UID: ${esc(p.uid)}</div>
+        </div>
+      </div>
+      <div class="profile-stats">
+        <div class="stat"><b>${Number(p.friends) || 0}</b><span>好友</span></div>
+        <div class="stat"><b>${Number(p.pending_friends) || 0}</b><span>待处理申请</span></div>
+        <div class="stat"><b>${Number(p.blocks) || 0}</b><span>黑名单</span></div>
+      </div>
+      <form id="rename-form" class="row">
+        <input id="rename-input" class="input grow" maxlength="32" value="${esc(p.username)}" placeholder="新账号名">
+        <button class="btn" type="submit">修改账号名</button>
+      </form>
+      <p class="hint" style="margin-top:9px">账号名唯一且区分大小写冲突；修改后需使用新账号名登录，UID 保持不变。</p>
+      <div class="row" style="margin-top:14px">
+        <button class="btn danger" id="account-logout">退出登录</button>
+      </div>
+    </section>`;
   $('#rename-form').onsubmit = async (e) => {
     e.preventDefault();
     const username = ($('#rename-input').value || '').trim();
-    if (!username) { toast('请输入新用户名', 'warn'); return; }
+    if (!username) { toast('请输入新账号名', 'warn'); return; }
     try {
       const d = await api('/me/rename', { method: 'POST', body: { username } });
       state.user.username = d.username;
@@ -1017,7 +1262,7 @@ function renderAccount() {
       updateChrome();
       await loadProfile();
       renderAccount();
-      toast('用户名已修改', 'success');
+      toast('账号名已修改', 'success');
     } catch (err) { toast(errorText(err), 'error'); }
   };
   $('#account-logout').onclick = () => logoutUser();
@@ -1029,8 +1274,19 @@ nav.addEventListener('click', (e) => {
   if (btn) setView(btn.dataset.view);
 });
 
+$('#brand-home').onclick = () => setView('feed');
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-open-auth]');
+  if (!btn) return;
+  e.preventDefault();
+  openAuthModal(btn.dataset.openAuth === 'register' ? 'register' : 'login');
+});
+
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && state.modal) closeModal();
+  if (e.key !== 'Escape') return;
+  if (state.authModal) { closeAuthModal(); return; }
+  if (state.modal) closeModal();
 });
 
 updateChrome();

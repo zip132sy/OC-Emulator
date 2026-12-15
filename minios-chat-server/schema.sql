@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   token TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_unique ON users(username COLLATE NOCASE);
 
 CREATE TABLE IF NOT EXISTS posts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
