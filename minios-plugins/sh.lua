@@ -229,6 +229,81 @@ local function expand(s)
   end))
 end
 
+-- ---------- TAB completion ----------
+local function listWidth(s)
+  local n = 0
+  for i = 1, u.len(s) do n = n + chw(u.sub(s, i, i)) end
+  return n
+end
+
+local function padCell(s, n)
+  local d = n - listWidth(s)
+  if d > 0 then return s .. string.rep(" ", d) end
+  return s
+end
+
+local function longestPrefix(list)
+  if #list == 0 then return "" end
+  local p = list[1]
+  for i = 2, #list do
+    local q = list[i]
+    local np, nq = u.len(p), u.len(q)
+    local j = 1
+    while j <= np and j <= nq and u.sub(p, j, j) == u.sub(q, j, j) do j = j + 1 end
+    p = u.sub(p, 1, j - 1)
+    if p == "" then break end
+  end
+  return p
+end
+
+local function completeCandidates(tok, isCmd)
+  local out = {}
+  if tok:sub(1, 1) == "$" then
+    local pre = tok:sub(2)
+    local lpre = pre:lower()
+    local names = { "PWD" }
+    for k in pairs(ENV) do names[#names + 1] = k end
+    table.sort(names)
+    for _, name in ipairs(names) do
+      if name:sub(1, #pre):lower() == lpre then out[#out + 1] = "$" .. name end
+    end
+    return out
+  end
+  local hasSlash = tok:find("/", 1, true) ~= nil
+  if isCmd and not hasSlash and tok:sub(1, 1) ~= "." then
+    local ltok = tok:lower()
+    for name in pairs(D) do
+      if type(name) == "string" and name:lower():sub(1, #ltok) == ltok then
+        out[#out + 1] = name
+      end
+    end
+    table.sort(out)
+    return out
+  end
+  local dir, base = "", tok
+  local slash = tok:match("^.*()/")
+  if slash then dir = tok:sub(1, slash) base = tok:sub(slash + 1) end
+  local target
+  if dir == "" then target = P or "/"
+  else target = A and A(dir) or dir end
+  local ok, items = pcall(HOME.list, target)
+  if ok and type(items) == "table" then
+    local lb = base:lower()
+    for _, name in ipairs(items) do
+      if type(name) == "string" and name ~= "." and name ~= ".."
+        and name:lower():sub(1, #lb) == lb then
+        local full = dir .. name
+        local p = (target == "/" and "" or target) .. "/" .. name
+        local okd, isd = pcall(HOME.isDirectory, p)
+        if okd and isd then full = full .. "/" end
+        out[#out + 1] = full
+      end
+    end
+    table.sort(out)
+  end
+  return out
+end
+
 I = function()
   local s, pos, hi, saved = "", 1, #HIST + 1, ""
   local lx, ly = cx, cy
@@ -294,6 +369,87 @@ I = function()
     showcur(true)
   end
 
+  local function clearShown()
+    local x2, y2 = lx, ly
+    for _ = 1, oldw do
+      if x2 > w then x2 = 1 y2 = y2 + 1 end
+      g.set(x2, y2, " ")
+      sbPut(x2, y2, " ", 1)
+      x2 = x2 + 1
+    end
+    oldw = 0
+  end
+
+  local function printCands(cands)
+    showcur(false)
+    clearShown()
+    W"\n"
+    local mw = 0
+    for _, t in ipairs(cands) do
+      local tw = listWidth(t)
+      if tw > mw then mw = tw end
+    end
+    local gap = 2
+    local cols = math.max(1, math.floor((w + gap) / (mw + gap)))
+    local nrows = math.ceil(#cands / cols)
+    for r = 0, nrows - 1 do
+      local line = {}
+      for ci = 0, cols - 1 do
+        local idx = r + ci * nrows + 1
+        if idx <= #cands then
+          local txt = cands[idx]
+          if ci < cols - 1 and idx + nrows <= #cands then
+            txt = padCell(txt, mw) .. string.rep(" ", gap)
+          end
+          line[#line + 1] = txt
+        end
+      end
+      W(table.concat(line) .. "\n")
+    end
+    W((P or "/") .. ">")
+    lx, ly = cx, cy
+    oldw = 0
+    redraw()
+  end
+
+  local function doComplete()
+    local n = u.len(s)
+    local a, b = pos, pos - 1
+    while a > 1 do
+      local ch = u.sub(s, a - 1, a - 1)
+      if ch:match("[%s;|&<>]") then break end
+      a = a - 1
+    end
+    while b < n do
+      local ch = u.sub(s, b + 1, b + 1)
+      if ch:match("[%s;|&<>]") then break end
+      b = b + 1
+    end
+    local tok = u.sub(s, a, b)
+    local pre = u.sub(s, 1, a - 1):gsub("%s+$", "")
+    local isCmd = (a == 1) or (pre == "") or pre:sub(-1):match("[;|&]") ~= nil
+    local cands = completeCandidates(tok, isCmd)
+    if #cands == 0 then return end
+    local target = tok
+    if #cands == 1 then
+      target = cands[1]
+    else
+      local cp = longestPrefix(cands)
+      if u.len(cp) > u.len(tok) then target = cp end
+    end
+    if target ~= tok then
+      local suffix = ""
+      if #cands == 1 and target:sub(-1) ~= "/" then suffix = " " end
+      s = u.sub(s, 1, a - 1) .. target .. suffix .. u.sub(s, b + 1)
+      pos = a + u.len(target) + u.len(suffix)
+    end
+    if #cands > 1 then
+      printCands(cands)
+    else
+      redraw()
+    end
+  end
+
   off = 0
   redraw()
   while true do
@@ -355,6 +511,8 @@ I = function()
         pos = 1
       elseif k == 207 then
         pos = u.len(s) + 1
+      elseif k == 15 or c == 9 then
+        doComplete()
       elseif c == 12 then
         L()
         W(P .. ">")
