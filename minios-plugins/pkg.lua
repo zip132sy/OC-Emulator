@@ -238,6 +238,14 @@ local function resolve(n,idx,order,mark,stack)
   return true
 end
 
+-- Resolve targets into dependency order (dependencies first) so updates never
+-- load a package before the newer dependency it needs.
+local function depOrder(names,idx)
+  local order,mark,stack={},{},{}
+  for _,n in ipairs(names)do resolve(n,idx,order,mark,stack) end
+  return order
+end
+
 local function loadFile(path)
   local src=R(path)
   if not src then return false end
@@ -417,7 +425,11 @@ D.pkg=function(a)
     local us=checkUpdates(idx)
     if #us==0 then W(TR("up to date\n","已是最新\n"))return end
     printUpdates(us)
-    for _,u in ipairs(us)do installOne(u.name,idx[u.name])end
+    local names={}
+    for _,u in ipairs(us)do names[#names+1]=u.name end
+    for _,p in ipairs(depOrder(names,idx))do
+      if outdated(p.name,p.e)then installOne(p.name,p.e)end
+    end
     return
   end
   if sub=="upgrade"or sub=="up"then
@@ -448,7 +460,11 @@ D.pkg=function(a)
         end
       end
     end
-    for _,t in ipairs(targets)do installOne(t.name,t.e)end
+    local names={}
+    for _,t in ipairs(targets)do names[#names+1]=t.name end
+    for _,p in ipairs(depOrder(names,idx))do
+      if outdated(p.name,p.e)then installOne(p.name,p.e)end
+    end
     return
   end
   if sub=="install"or sub=="add"then
