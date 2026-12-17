@@ -242,6 +242,15 @@ local function padCell(s, n)
   return s
 end
 
+local function cutText(s, maxw)
+  if maxw <= 0 then return "" end
+  if u.wtrunc then
+    local ok, v = pcall(u.wtrunc, s, maxw)
+    if ok then return v end
+  end
+  return s
+end
+
 local function longestPrefix(list)
   if #list == 0 then return "" end
   local p = list[1]
@@ -380,36 +389,88 @@ I = function()
     oldw = 0
   end
 
-  local function printCands(cands)
+  local function chooseCand(cands)
     showcur(false)
-    clearShown()
-    W"\n"
+    local n = #cands
     local mw = 0
     for _, t in ipairs(cands) do
       local tw = listWidth(t)
       if tw > mw then mw = tw end
     end
-    local gap = 2
-    local cols = math.max(1, math.floor((w + gap) / (mw + gap)))
-    local nrows = math.ceil(#cands / cols)
-    for r = 0, nrows - 1 do
-      local line = {}
-      for ci = 0, cols - 1 do
-        local idx = r + ci * nrows + 1
-        if idx <= #cands then
-          local txt = cands[idx]
-          if ci < cols - 1 and idx + nrows <= #cands then
-            txt = padCell(txt, mw) .. string.rep(" ", gap)
-          end
-          line[#line + 1] = txt
+    local boxW = math.max(4, math.min(math.max(24, mw + 6), w - 2))
+    local maxRows = math.max(1, math.min(n, 10, h - 4))
+    local boxH = maxRows + 2
+    local boxX = math.max(1, math.floor((w - boxW) / 2) + 1)
+    local boxY = math.max(1, math.floor((h - boxH) / 2) + 1)
+    local snap = {}
+    for yy = boxY, boxY + boxH - 1 do
+      snap[yy] = {}
+      for xx = boxX, boxX + boxW - 1 do
+        snap[yy][xx] = (SB[yy] and SB[yy][xx]) or " "
+      end
+    end
+    local sel, top = 1, 1
+    local function setBg(c) if g.setBackground then g.setBackground(c) end end
+    local function setFg(c) if g.setForeground then g.setForeground(c) end end
+    local function putRow(y, txt, hl)
+      if hl then setBg(0x2563EB) setFg(0xFFFFFF)
+      else setBg(0x1E293B) setFg(0xE2E8F0) end
+      g.set(boxX, y, string.rep(" ", boxW))
+      g.set(boxX + 1, y, cutText(txt, boxW - 2))
+    end
+    local function draw()
+      putRow(boxY, TR("TAB select %d/%d", "TAB 补齐 %d/%d", sel, n), false)
+      for r = 0, maxRows - 1 do
+        local idx = top + r
+        if idx <= n then
+          putRow(boxY + 1 + r, (idx == sel and "> " or "  ") .. cands[idx], idx == sel)
+        else
+          setBg(0x1E293B) setFg(0xE2E8F0)
+          g.set(boxX, boxY + 1 + r, string.rep(" ", boxW))
         end
       end
-      W(table.concat(line) .. "\n")
+      putRow(boxY + 1 + maxRows, TR(" up/down  enter  q cancel", " 上下键 回车选择  q 取消"), false)
+      setBg(0) setFg(0xFFFFFF)
     end
-    W((P or "/") .. ">")
-    lx, ly = cx, cy
-    oldw = 0
-    redraw()
+    draw()
+    local picked
+    while true do
+      local ev, _, c, k = computer.pullSignal()
+      if ev == "key_down" then
+        local ch = (c and c >= 32 and c < 127) and string.char(c):lower() or ""
+        if k == 200 or c == 200 then sel = sel > 1 and sel - 1 or n
+        elseif k == 208 or c == 208 then sel = sel < n and sel + 1 or 1
+        elseif k == 201 or c == 201 then sel = math.max(1, sel - maxRows)
+        elseif k == 209 or c == 209 then sel = math.min(n, sel + maxRows)
+        elseif k == 199 or c == 199 then sel = 1
+        elseif k == 207 or c == 207 then sel = n
+        elseif k == 28 or k == 156 or c == 13 or c == 28 or c == 32 or k == 57 then
+          picked = cands[sel]
+          break
+        elseif k == 1 or c == 1 or c == 27 or ch == "q" then
+          break
+        elseif ch:match("%d") then
+          local idx = top + tonumber(ch) - 1
+          if idx <= n then picked = cands[idx] break end
+        end
+        if sel < top then top = sel
+        elseif sel >= top + maxRows then top = sel - maxRows + 1 end
+        if top < 1 then top = 1 end
+        local maxTop = math.max(1, n - maxRows + 1)
+        if top > maxTop then top = maxTop end
+        draw()
+      end
+    end
+    for yy = boxY, boxY + boxH - 1 do
+      for xx = boxX, boxX + boxW - 1 do
+        local ch = snap[yy][xx]
+        if ch == "" or ch == nil then ch = " " end
+        g.set(xx, yy, ch)
+        sbPut(xx, yy, ch, 1)
+      end
+    end
+    setBg(0) setFg(0xFFFFFF)
+    return picked
   end
 
   local function doComplete()
@@ -430,24 +491,28 @@ I = function()
     local isCmd = (a == 1) or (pre == "") or pre:sub(-1):match("[;|&]") ~= nil
     local cands = completeCandidates(tok, isCmd)
     if #cands == 0 then return end
-    local target = tok
     if #cands == 1 then
-      target = cands[1]
-    else
-      local cp = longestPrefix(cands)
-      if u.len(cp) > u.len(tok) then target = cp end
-    end
-    if target ~= tok then
-      local suffix = ""
-      if #cands == 1 and target:sub(-1) ~= "/" then suffix = " " end
-      s = u.sub(s, 1, a - 1) .. target .. suffix .. u.sub(s, b + 1)
-      pos = a + u.len(target) + u.len(suffix)
-    end
-    if #cands > 1 then
-      printCands(cands)
-    else
+      local pick = cands[1]
+      local suffix = pick:sub(-1) ~= "/" and " " or ""
+      s = u.sub(s, 1, a - 1) .. pick .. suffix .. u.sub(s, b + 1)
+      pos = a + u.len(pick) + u.len(suffix)
       redraw()
+      return
     end
+    local cp = longestPrefix(cands)
+    if u.len(cp) > u.len(tok) then
+      s = u.sub(s, 1, a - 1) .. cp .. u.sub(s, b + 1)
+      b = a + u.len(cp) - 1
+      pos = a + u.len(cp)
+    end
+    redraw()
+    local pick = chooseCand(cands)
+    if pick then
+      local suffix = pick:sub(-1) ~= "/" and " " or ""
+      s = u.sub(s, 1, a - 1) .. pick .. suffix .. u.sub(s, b + 1)
+      pos = a + u.len(pick) + u.len(suffix)
+    end
+    redraw()
   end
 
   off = 0
