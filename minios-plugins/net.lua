@@ -84,16 +84,39 @@ D.ports=function()
 end
 
 -- ping host[:port] [-c n] - TCP connect probe (OC has no ICMP)
+-- OpenComputers connects asynchronously: finishConnect returns false while the
+-- socket is still connecting, true once established, and errors on failure.
+local function waitConnect(s)
+  if not s.finishConnect then return true end
+  for _=1,100 do
+    local ok,r,e=pcall(function()return s.finishConnect()end)
+    if not ok then return false,(tostring(r):gsub("^.-:%d+: ","",1))end
+    if r==true then return true end
+    if r==nil and e then return false,tostring(e)end
+    computer.pullSignal(.05)
+  end
+  return false,"timeout"
+end
+
 D.ping=function(a)
   if not it then W"nw\n"return end
+  if not it.connect then W(TR("tcp unavailable\n","TCP 不可用\n"))return end
   local t={}
-  for x in a:gmatch("%S+")do t[#t+1]=x end
+  for x in (a or ""):gmatch("%S+")do t[#t+1]=x end
   local n=3
-  if t[1]=="-c"then n=tonumber(t[2])or 3 table.remove(t,1) table.remove(t,1)end
-  local spec=t[1]
+  local rest={}
+  local i=1
+  while i<=#t do
+    if t[i]=="-c"and t[i+1]then n=tonumber(t[i+1])or n i=i+2
+    else rest[#rest+1]=t[i] i=i+1 end
+  end
+  if n<1 then n=1 end
+  if n>20 then n=20 end
+  local spec=rest[1]
   if not spec then W(TR("ping host[:port] [-c n]\n","ping 主机[:端口] [-c 次数]\n"))return end
   local host,port=spec:match("^([^:]+):(%d+)$")
   if not host then host=spec port=80 end
+  port=tonumber(port)or 80
   local upd=computer.uptime
   local okn=0
   for i=1,n do
@@ -101,11 +124,10 @@ D.ping=function(a)
     local s,e=it.connect(host,port)
     local good=false
     if s then
-      local r,err
-      if s.finishConnect then r,err=s.finishConnect()else r=true end
-      good=r and true or false
-      if not good then e=err end
-      if s.close then s.close()end
+      good,e=waitConnect(s)
+      if s.close then pcall(s.close)end
+    else
+      e=e or "connect failed"
     end
     local ms=math.floor(((upd and upd()or 0)-t0)*1000)
     if good then okn=okn+1 W(i.." ok "..ms.."ms\n")
