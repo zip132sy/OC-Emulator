@@ -313,6 +313,88 @@ local function completeCandidates(tok, isCmd)
   return out
 end
 
+-- ---------- argument completion ----------
+local COMP_ARGS = {
+  lang = { "en", "zh" },
+  language = { "en", "zh" },
+  mines = { "easy", "medium", "hard" },
+  pkg = { "install", "remove", "installed", "list", "search", "info", "outdated", "upgrade", "update", "source", "help" },
+  ["pkg source"] = { "list", "add", "remove", "clear" },
+  chat = {
+    "feed", "post", "view", "like", "comment", "delete", "users", "user",
+    "friends", "addfriend", "accept", "reject", "cancel", "unfriend",
+    "blocks", "block", "unblock", "groups", "gnew", "ginfo", "gadd",
+    "gremove", "gleave", "gmsgs", "gsend", "chats", "pm", "msgs",
+    "login", "register", "logout", "whoami", "server", "help",
+  },
+  ["chat post"] = { "public", "friends" },
+  ["chat feed"] = { "public", "friends", "all", "mine" },
+  ["chat server"] = { "default" },
+}
+local COMP_OPT = {
+  ping = { "-c" },
+  wget = { "-f" },
+}
+local PKG_ARG = { install = true, remove = true, upgrade = true, info = true }
+local NO_PATH_ARGS = { lang = true, language = true, mines = true, pkg = true, chat = true, ping = true }
+
+local function filterList(list, tok)
+  local lt = tok:lower()
+  local out = {}
+  for _, name in ipairs(list) do
+    if name:lower():sub(1, #lt) == lt then out[#out + 1] = name end
+  end
+  table.sort(out)
+  return out
+end
+
+local function pkgNames()
+  local set = {}
+  local txt = R and R("/packages/.index")
+  if txt and txt ~= "" then
+    local f = load(txt, "=index")
+    if f then
+      local ok, t = pcall(f)
+      if ok and type(t) == "table" then
+        for k in pairs(t) do if type(k) == "string" then set[k] = true end end
+      end
+    end
+  end
+  local ok, items = pcall(HOME.list, "/packages")
+  if ok and type(items) == "table" then
+    for _, name in ipairs(items) do
+      local n = type(name) == "string" and name:match("^(.-)%.lua$")
+      if n then set[n] = true end
+    end
+  end
+  local out = {}
+  for k in pairs(set) do out[#out + 1] = k end
+  table.sort(out)
+  return out
+end
+
+local function completeArgs(cmd, args, tok)
+  if not cmd then return nil end
+  local lc = cmd:lower()
+  if tok:sub(1, 1) == "$" then return nil end
+  local opts = COMP_OPT[lc]
+  if opts and (tok == "" or tok:sub(1, 1) == "-") then
+    return filterList(opts, tok)
+  end
+  local n = #args
+  if n == 0 and COMP_ARGS[lc] then
+    return filterList(COMP_ARGS[lc], tok)
+  end
+  if n == 1 then
+    local sub = args[1]:lower()
+    local key = lc .. " " .. sub
+    if COMP_ARGS[key] then return filterList(COMP_ARGS[key], tok) end
+    if lc == "pkg" and PKG_ARG[sub] then return filterList(pkgNames(), tok) end
+  end
+  if NO_PATH_ARGS[lc] then return {} end
+  return nil
+end
+
 I = function()
   local s, pos, hi, saved = "", 1, #HIST + 1, ""
   local lx, ly = cx, cy
@@ -489,7 +571,17 @@ I = function()
     local tok = u.sub(s, a, b)
     local pre = u.sub(s, 1, a - 1):gsub("%s+$", "")
     local isCmd = (a == 1) or (pre == "") or pre:sub(-1):match("[;|&]") ~= nil
-    local cands = completeCandidates(tok, isCmd)
+    local cands
+    if not isCmd then
+      local seg = pre:gsub("^.*[;|&]", "")
+      local words = {}
+      for w in seg:gmatch("%S+") do words[#words + 1] = w end
+      local args = {}
+      for i = 2, #words do args[#args + 1] = words[i] end
+      local res = completeArgs(words[1], args, tok)
+      if res ~= nil then cands = res end
+    end
+    if not cands then cands = completeCandidates(tok, isCmd) end
     if #cands == 0 then return end
     if #cands == 1 then
       local pick = cands[1]
