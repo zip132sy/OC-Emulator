@@ -211,7 +211,7 @@ local function index(refresh)
       end
     end
   end
-  if refresh and fetched==0 then return nil end
+  if refresh and fetched==0 and not gotAny then return nil end
   if not gotAny then return nil end
   INDEX=merged
   return INDEX
@@ -436,7 +436,9 @@ end
 
 local function targetWrite(t,path,data)
   if t.kind=="current"then
-    if not V(path,data)then return false end
+    -- pcall: OpenComputers can throw on a full/read-only/out-of-energy volume
+    local ok,r=pcall(V,path,data)
+    if not ok or not r then return false end
     return R(path)==data
   end
   return writeProxy(t.proxy,path,data)
@@ -594,14 +596,14 @@ end
 
 local INSTALL_TARGET
 
-local function chooseInstallTarget(need,preferred)
+local function chooseInstallTarget(need,preferred,noRam)
   local cur=preferred or currentTarget()
   local curFree=targetFree(cur)
   if curFree==nil or curFree>=need then return cur end
   local curKey=targetKey(cur)
   local alts={}
   for _,t in ipairs(allTargets())do
-    if targetKey(t)~=curKey then
+    if targetKey(t)~=curKey and not(noRam and t.isRam)then
       local f=targetFree(t)
       if f~=nil and f>=need then alts[#alts+1]={target=t,free=f}end
     end
@@ -620,8 +622,13 @@ local function chooseInstallTarget(need,preferred)
   W(TR("nospace: need %s, free %s on %s\n",
     "空间不足: 需要 %s，%s 剩余 %s\n",fmtBytes(need),fmtBytes(curFree),cur.name))
   if #alts==0 then
-    W(TR("no other install location has enough space (RAM checked); refused\n",
-      "没有其他可安装位置（已检测 RAM）空间足够，拒绝安装\n"))
+    if noRam then
+      W(TR("no other persistent location has enough space; update refused (old file kept)\n",
+        "没有其他可持久安装位置空间足够，拒绝更新（保留旧文件）\n"))
+    else
+      W(TR("no other install location has enough space (RAM checked); refused\n",
+        "没有其他可安装位置（已检测 RAM）空间足够，拒绝安装\n"))
+    end
     return nil
   end
   W(TR("available install locations:\n","可安装位置:\n"))
@@ -638,17 +645,29 @@ local function installOne(n,e)
   if not d or d==""then W(n.." failed\n")return false end
   local path="/packages/"..n..".lua"
   local existingT=findPkg(n)
-  local need=#d+#tostring(e.ver or"0")+128
+  local baseNeed=#d+#tostring(e.ver or"0")+128
   local target=existingT or INSTALL_TARGET
-  if not target then
-    target=chooseInstallTarget(need,nil)
-  else
+  local need
+  if target then
+    local oldData=targetRead(target,path)
+    need=baseNeed-(oldData and #oldData or 0)
+    if need<64 then need=64 end
     local f=targetFree(target)
     if f~=nil and f<need then
-      target=chooseInstallTarget(need,target)
+      -- Updating an existing package must stay on persistent storage; falling
+      -- back to RAM would delete the disk copy and lose the app after reboot.
+      target=chooseInstallTarget(need,target,existingT and not existingT.isRam)
     end
+  else
+    need=baseNeed
+    target=chooseInstallTarget(need,nil,false)
   end
   if not target then return false end
+  if existingT and not existingT.isRam and target.isRam then
+    W(TR("keeping old version: no persistent space for ", "保留旧版: 持久存储空间不足 "))
+    W(n.."\n")
+    return false
+  end
   if target.kind~="current"then INSTALL_TARGET=target end
   targetMkdir(target,"/packages")
   local old=targetRead(target,path)

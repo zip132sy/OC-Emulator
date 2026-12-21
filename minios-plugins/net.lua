@@ -183,7 +183,10 @@ D.wget=function(a)
   if not h then W("er "..tostring(e).."\n")return end
   local d=rd(h)
   if f~=""then
-    if V(A(f),d)then W("ok "..#d.."B\n")else W"er\n"end
+    local ok,why=writeSafe(A(f),d)
+    if ok then W("ok "..#d.."B\n")
+    elseif why=="space"then W"full\n"
+    else W"er\n"end
   else W(cut(d, 2048))end
 end
 
@@ -221,7 +224,48 @@ D.unb64=function(a)
   if it and it.decodeBase64 then W(it.decodeBase64(a).."\n")else W"ns\n"end
 end
 
--- Download every toolkit into /toolkits and load it immediately.
+-- Free bytes on the current filesystem, using the OpenComputers filesystem API
+-- (spaceTotal/spaceUsed). Returns nil when the volume does not report capacity.
+local function freeBytes()
+  local okT,total=pcall(function() return fs.spaceTotal() end)
+  local okU,used=pcall(function() return fs.spaceUsed() end)
+  if okT and okU and type(total)=="number"and type(used)=="number"then
+    return total-used
+  end
+end
+
+-- Write a file and read it back to verify it really landed on the volume.
+-- On real OpenComputers a write on a full/read-only volume can truncate the
+-- file first and then fail, so callers must keep a backup of the old content.
+local function writeRaw(path,data)
+  local ok=pcall(function()
+    local f=fs.open(path,"w")
+    if not f then error("open") end
+    local wok,wr=pcall(function() return fs.write(f,data) end)
+    pcall(function() fs.close(f) end)
+    if not wok or wr==false then error("write") end
+  end)
+  if not ok then return false end
+  return R(path)==data
+end
+
+-- Space-aware, rollback-safe file write for toolkits (especially floppies with
+-- 512 KB and per-file overhead). Never leaves an existing file truncated on
+-- failure: the previous content is restored when possible.
+local function writeSafe(path,data)
+  local old=R(path)
+  local need=#data-(old and #old or 0)+(old and 0 or 512)
+  local free=freeBytes()
+  if free and free<need then return false,"space" end
+  if writeRaw(path,data)then return true end
+  if old then writeRaw(path,old)
+  else pcall(function() fs.remove(path) end)end
+  return false,"fail"
+end
+
+-- Download every toolkit into /toolkits and load them afterwards.
+-- Writes important toolkits first (pkg, sh, ...) so a nearly full floppy still
+-- ends up with a working package manager; loading keeps the original order.
 -- install            -> https://m.zip132sy.asia/ (MiniOS repo raw fallback)
 -- install <base-url> -> custom mirror directory (must end with /)
 D.installall=nil
@@ -234,8 +278,10 @@ function installall(a)
     B[3]="https://gitee.com/zip132sy/MiniOS/raw/main/minios-plugins/"
   end
   if not fs.isDirectory("/toolkits")then fs.makeDirectory("/toolkits")end
-  local saved=0
-  for _,n in ipairs{"lang","net","repl","files","sys","nano","mount","text","sh","pkg"}do
+  local order={"pkg","sh","lang","net","mount","files","sys","nano","text","repl"}
+  local loadOrder={"lang","net","repl","files","sys","nano","mount","text","sh","pkg"}
+  local written,saved={},0
+  for _,n in ipairs(order)do
     local d
     for _,b in ipairs(B)do
       local u=(b:sub(-1)=="/"and b or b.."/")..n..".lua"
@@ -246,12 +292,17 @@ function installall(a)
       end
     end
     if d and d~=""then
-      if V("/toolkits/"..n..".lua",d)then
+      local ok,why=writeSafe("/toolkits/"..n..".lua",d)
+      if ok then
         W(n.." ok\n")
-        pcall(lf,"/toolkits/"..n..".lua")
+        written[n]=true
         saved=saved+1
-      else W(n.." ro\n")end
+      elseif why=="space"then W(n.." full\n")
+      else W(n.." failed\n")end
     else W(n.." failed\n")end
+  end
+  for _,n in ipairs(loadOrder)do
+    if written[n]then pcall(lf,"/toolkits/"..n..".lua")end
   end
   if saved>0 then W(saveVol()and"vol ok\n"or"vol ro\n")end
 end
