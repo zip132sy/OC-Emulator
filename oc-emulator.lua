@@ -3842,9 +3842,13 @@ componentRegistry = {
   [gpuAddr] = { type = "gpu", proxy = gpu },
   [screenAddr] = { type = "screen", proxy = screen },
   [keyboardAddr] = { type = "keyboard", proxy = keyboard },
-  [fsAddr] = { type = "filesystem", proxy = filesystem },
   [eepromAddr] = { type = "eeprom", proxy = eeprom },
 }
+-- disk1: registered only when configured (disk1="empty" means no hard disk at all,
+-- so floppy-only systems must not see a phantom empty filesystem)
+if config.diskFile then
+  componentRegistry[fsAddr] = { type = "filesystem", proxy = filesystem }
+end
 -- disk2: registered only when configured
 if config.disk2File then
   componentRegistry[fs2Addr] = { type = "filesystem", proxy = fs2 }
@@ -4022,7 +4026,7 @@ for i = 1, 3 do
   end
 end
 
-computer._bootAddr = fsAddr
+computer._bootAddr = (config.diskFile and fsAddr) or (config.floppyFile and floppyAddr) or (config.disk2File and fs2Addr) or fsAddr
 computer._tmpAddr = tmpAddr
 
 -- ============================================================
@@ -4031,8 +4035,17 @@ computer._tmpAddr = tmpAddr
 local component = {}
 component._primaries = {
   gpu = gpuAddr, screen = screenAddr, keyboard = keyboardAddr,
-  filesystem = fsAddr, eeprom = eepromAddr,
+  eeprom = eepromAddr,
 }
+if componentRegistry[fsAddr] then
+  component._primaries.filesystem = fsAddr
+elseif componentRegistry[floppyAddr] then
+  component._primaries.filesystem = floppyAddr
+elseif componentRegistry[fs2Addr] then
+  component._primaries.filesystem = fs2Addr
+else
+  component._primaries.filesystem = tmpAddr
+end
 -- Add primaries based on what was registered
 if componentRegistry[internetAddr] then component._primaries.internet = internetAddr end
 if componentRegistry[dataAddr] then component._primaries.data = dataAddr end
@@ -5254,15 +5267,15 @@ end
 -- ============================================================
 -- Boot order: pick the first bootable device from bootOrder
 -- ============================================================
-local function isBootable(fsProxy)
-  -- Any accessible filesystem counts as potentially bootable
-  -- The EEPROM/BIOS decides; the emulator does not hardcode file names
-  -- so any OS works (OpenOS, MineOS, ...)
+local function isBootable(fsProxy, addr)
+  -- An accessible filesystem with at least one root entry is potentially bootable.
+  -- Empty volumes (for example disk1="empty" or a blank floppy) are skipped so
+  -- floppy-only machines still reach the inserted floppy.
   if not fsProxy then return false end
-  if fsProxy.exists and fsProxy.open and fsProxy.list then
-    return true
-  end
-  return false
+  if addr and not componentRegistry[addr] then return false end
+  if not (fsProxy.exists and fsProxy.open and fsProxy.list) then return false end
+  local ok, items = pcall(fsProxy.list, "/")
+  return ok and type(items) == "table" and #items > 0
 end
 
 local function resolveBootAddress()
@@ -5283,14 +5296,27 @@ local function resolveBootAddress()
     disk2 = fs2,
     floppy = floppy,
   }
-  -- Find the first bootable device
+  -- Find the first non-empty bootable device; remember a configured but empty
+  -- volume as a fallback so EEPROM-only systems (MiniOS) can boot and install
+  -- their files onto a fresh floppy.
+  local fallbackAddr, fallbackDev
   for _, dev in ipairs(order) do
     local addr = deviceMap[dev]
     local proxy = fsMap[dev]
-    if addr and proxy and isBootable(proxy) then
-      dlog("boot address resolved from bootOrder:", dev, addr:sub(1, 8))
-      return addr
+    if addr and proxy and componentRegistry[addr] then
+      if isBootable(proxy, addr) then
+        dlog("boot address resolved from bootOrder:", dev, addr:sub(1, 8))
+        return addr
+      end
+      if not fallbackAddr then
+        fallbackAddr = addr
+        fallbackDev = dev
+      end
     end
+  end
+  if fallbackAddr then
+    dlog("boot address fallback (empty volume):", fallbackDev, fallbackAddr:sub(1, 8))
+    return fallbackAddr
   end
   -- Nothing bootable: show an error and exit
   dlog("no bootable device found")
