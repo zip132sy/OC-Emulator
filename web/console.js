@@ -3079,8 +3079,10 @@ const Console = (() => {
           continue;
         }
         const codePoint = ch.codePointAt(0);
-        // OpenOS string.char accepts only 0-255; higher code points make the guest throw
-        if (codePoint < 32 || codePoint > 255) continue;
+        // Forward Unicode code points (including CJK / Traditional Chinese) so
+        // MiniOS apps can build UTF-8 input; guests that only handle ASCII simply
+        // ignore characters outside their accepted range.
+        if (codePoint < 32 || codePoint === 127) continue;
         const code = charScanCode(ch);
         sendInput(vmName, { event: 'key_down', char: codePoint, code });
         sendInput(vmName, { event: 'key_up', char: codePoint, code });
