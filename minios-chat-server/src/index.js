@@ -223,7 +223,13 @@ function getToken(request) {
     if (m) return m[1].trim();
   }
   const x = request.headers.get('x-token');
-  return x ? x.trim() : null;
+  if (x && x.trim()) return x.trim();
+  // Fallback for OpenComputers setups that drop custom HTTP headers.
+  try {
+    const q = new URL(request.url).searchParams.get('_token');
+    if (q && q.trim()) return q.trim();
+  } catch {}
+  return null;
 }
 
 const ROLES = ['User', 'Admin', 'Owner'];
