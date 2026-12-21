@@ -7,6 +7,20 @@ local u = unicode
 local g = fd("gpu")
 local w, h = g.getResolution()
 local cx, cy = 1, 1
+
+-- True on low color depth / monochrome displays that cannot show custom shades.
+local function lowColor()
+  local depth, maxDepth = 8, 8
+  if g.getDepth then
+    local ok, d = pcall(g.getDepth)
+    if ok and type(d) == "number" then depth = d end
+  end
+  if g.maxDepth then
+    local ok, d = pcall(g.maxDepth)
+    if ok and type(d) == "number" then maxDepth = d end
+  end
+  return depth < 8 or maxDepth < 8
+end
 local function TR(en, zh, ...)
   local s = LANG == "zh" and zh or en
   if select("#", ...) > 0 then return string.format(s, ...) end
@@ -492,11 +506,17 @@ I = function()
       end
     end
     local sel, top = 1, 1
+    local mono = lowColor()
     local function setBg(c) if g.setBackground then g.setBackground(c) end end
     local function setFg(c) if g.setForeground then g.setForeground(c) end end
     local function putRow(y, txt, hl)
-      if hl then setBg(0x2563EB) setFg(0xFFFFFF)
-      else setBg(0x1E293B) setFg(0xE2E8F0) end
+      if mono then
+        -- Low depth / monochrome screens: inverse video for the selected row.
+        if hl then setBg(0xFFFFFF) setFg(0) else setBg(0) setFg(0xFFFFFF) end
+      else
+        if hl then setBg(0x2563EB) setFg(0xFFFFFF)
+        else setBg(0x1E293B) setFg(0xE2E8F0) end
+      end
       g.set(boxX, y, string.rep(" ", boxW))
       g.set(boxX + 1, y, cutText(txt, boxW - 2))
     end
@@ -507,7 +527,8 @@ I = function()
         if idx <= n then
           putRow(boxY + 1 + r, (idx == sel and "> " or "  ") .. cands[idx], idx == sel)
         else
-          setBg(0x1E293B) setFg(0xE2E8F0)
+          if mono then setBg(0) setFg(0xFFFFFF)
+          else setBg(0x1E293B) setFg(0xE2E8F0) end
           g.set(boxX, boxY + 1 + r, string.rep(" ", boxW))
         end
       end
