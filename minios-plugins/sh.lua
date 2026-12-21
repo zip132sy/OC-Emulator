@@ -27,6 +27,13 @@ local function TR(en, zh, ...)
   return s
 end
 
+local function utf8char(code)
+  if code < 0x80 then return string.char(code) end
+  if code < 0x800 then return string.char(0xC0 + math.floor(code / 0x40), 0x80 + (code % 0x40)) end
+  if code < 0x10000 then return string.char(0xE0 + math.floor(code / 0x1000), 0x80 + (math.floor(code / 0x40) % 0x40), 0x80 + (code % 0x40)) end
+  return string.char(0xF0 + math.floor(code / 0x40000), 0x80 + (math.floor(code / 0x1000) % 0x40), 0x80 + (math.floor(code / 0x40) % 0x40), 0x80 + (code % 0x40))
+end
+
 local function chw(c)
   if u and u.wlen then
     local ok, n = pcall(u.wlen, c)
@@ -700,8 +707,9 @@ I = function()
       elseif c == 3 then
         W"\n"
         return ""
-      elseif c and c > 31 and c < 127 then
-        s = u.sub(s, 1, pos - 1) .. u.char(c) .. u.sub(s, pos)
+      elseif type(c) == "number" and c > 31 and c ~= 127 and c <= 0x10FFFF
+        and not (c >= 0xD800 and c <= 0xDFFF) then
+        s = u.sub(s, 1, pos - 1) .. utf8char(c) .. u.sub(s, pos)
         pos = pos + 1
         redraw()
       end

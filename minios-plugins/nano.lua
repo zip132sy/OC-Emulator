@@ -62,7 +62,8 @@ local function scroll()
   if cy<top then top=cy end
   if cy>top+rows-1 then top=cy-rows+1 end
   if top<1 then top=1 end
-  if cx-hoff>W0 then hoff=cx-W0 end
+  local l=line()
+  while hoff<cx-1 and strw(u.sub(l,hoff+1,cx-1))+1>W0 do hoff=hoff+1 end
   if cx<=hoff then hoff=cx-1 end
   if hoff<0 then hoff=0 end
 end
@@ -85,13 +86,13 @@ local function redraw()
     local n=top+i
     if n>#T then break end
     local l=T[n]
-    if l and #l>0 then g.set(1,i+1,u.sub(l,hoff+1,hoff+W0)) end
+    if l and #l>0 then g.set(1,i+1,cutw(u.sub(l,hoff+1),W0)) end
   end
   status()
   g.set(1,H0,cutw(msg~=""and msg or TR("^O Save  ^X Exit  ^K Cut  ^U Paste  ^F Find  ^G Help","^O 保存  ^X 退出  ^K 剪切  ^U 粘贴  ^F 查找  ^G 帮助"),W0))
   local sy=cy-top+1
   if sy>=1 and sy<=rows then
-    local sx=cx-hoff
+    local sx=strw(u.sub(line(),hoff+1,cx-1))+1
     if sx>=1 and sx<=W0 then
       local ch=u.sub(line(),cx,cx)
       if ch==""then ch=" " end
@@ -115,8 +116,8 @@ local function ask(label,init)
     if c==28 then return s end
     if c==1 then return nil end
     if c==14 then
-      if #s>0 then s=s:sub(1,-2)d() end
-    elseif ch and ch>=32 then
+      if u.len(s)>0 then s=u.sub(s,1,u.len(s)-1)d() end
+    elseif ch and ch>=32 and ch<=0x10FFFF and not(ch>=0xD800 and ch<=0xDFFF)then
       s=s..u.char(ch)d()
     end
   end
@@ -314,7 +315,7 @@ D.nano=function(a)
         end
       elseif c==15 then
         insertStr("  ")
-      elseif ch and ch>=32 then
+      elseif ch and ch>=32 and ch<=0x10FFFF and not(ch>=0xD800 and ch<=0xDFFF)then
         insertStr(u.char(ch))
       end
       norm()
