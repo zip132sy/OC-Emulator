@@ -807,15 +807,15 @@ local config = {
   screenTier = screenTier,
   hddSize = 4096 * 1024,
   -- Disk paths (relative to vmDir)
-  disk1File = hw.disk1 and hw.disk1 ~= "empty" and (vmDir .. "/" .. hw.disk1) or nil,
-  disk2File = hw.disk2 and hw.disk2 ~= "empty" and (vmDir .. "/" .. hw.disk2) or nil,
+  disk1File = (hw.disk1 and hw.disk1 ~= "" and hw.disk1 ~= "empty" and (vmDir .. "/" .. hw.disk1)) or nil,
+  disk2File = (hw.disk2 and hw.disk2 ~= "" and hw.disk2 ~= "empty" and (vmDir .. "/" .. hw.disk2)) or nil,
   -- Disk lock passwords: the control panel reads them from the local .key files
   -- and passes them through the environment, so the guest boots with the files
   -- visible while the image itself stays locked for the UI and other tools.
   -- (Inlined instead of locals: the main chunk is at Lua's 200-local limit.)
   disk1Password = os.getenv("OC_DISK1_PASSWORD"),
   disk2Password = os.getenv("OC_DISK2_PASSWORD"),
-  floppyFile = hw.floppy and hw.floppy ~= "empty" and (vmDir .. "/" .. hw.floppy) or nil,
+  floppyFile = (hw.floppy and hw.floppy ~= "" and hw.floppy ~= "empty" and (vmDir .. "/" .. hw.floppy)) or nil,
   eepromFile = (hw.eeprom and hw.eeprom ~= "built-in") and (vmDir .. "/" .. hw.eeprom) or nil,
   -- Boot order
   bootOrder = hw.bootOrder,
@@ -3600,6 +3600,7 @@ if config.disk2File then
     _stderr:write("[emulator] Disk2 loaded: " .. fs2Label .. " (" .. (loaded2.size or 0) .. " bytes)\n")
   else
     _stderr:write("[emulator] WARNING: cannot load disk2: " .. config.disk2File .. "\n")
+    config.disk2File = nil
   end
 end
 
@@ -3619,6 +3620,7 @@ if config.floppyFile then
     _stderr:write("[emulator] Floppy loaded: " .. floppyLabel .. " (locked=" .. tostring(floppyLocked) .. ")\n")
   else
     _stderr:write("[emulator] WARNING: cannot load floppy: " .. config.floppyFile .. "\n")
+    config.floppyFile = nil
   end
 end
 
@@ -5318,11 +5320,12 @@ local function resolveBootAddress()
     dlog("boot address fallback (empty volume):", fallbackDev, fallbackAddr:sub(1, 8))
     return fallbackAddr
   end
-  -- Nothing bootable: show an error and exit
-  dlog("no bootable device found")
-  _stderr:write("[emulator] no bootable device found\n")
-  showScreenMessage("No bootable device found\nNo filesystem available (check disk/floppy)")
-  os.exit(1)
+  -- No disk or floppy configured: still boot the EEPROM. Custom firmware such as
+  -- MiniOS can run from RAM/tmpfs and install there; the built-in BIOS reports
+  -- that there is no bootable medium.
+  dlog("no storage configured; booting EEPROM with RAM/tmpfs")
+  _stderr:write("[emulator] no disk/floppy configured; booting EEPROM (RAM/tmpfs)\n")
+  return tmpAddr
 end
 
 gpu.bind(screenAddr)
