@@ -3080,7 +3080,7 @@ const Console = (() => {
         }
         const codePoint = ch.codePointAt(0);
         // Forward Unicode code points (including CJK / Traditional Chinese) so
-        // MiniOS apps can build UTF-8 input; guests that only handle ASCII simply
+        // Some apps can build UTF-8 input; guests that only handle ASCII simply
         // ignore characters outside their accepted range.
         if (codePoint < 32 || codePoint === 127) continue;
         const code = charScanCode(ch);

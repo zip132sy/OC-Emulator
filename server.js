@@ -78,13 +78,14 @@ const PROJECT_DIR = __dirname;
 const VMS_DIR = path.join(PROJECT_DIR, 'vms');
 const MODS_DIR = path.join(PROJECT_DIR, 'Mods');
 const DISKS_DIR = path.join(PROJECT_DIR, 'disks');
+const FLOPPIES_DIR = path.join(PROJECT_DIR, 'floppies');
 const WEB_DIR = path.join(PROJECT_DIR, 'web');
 const CACHE_DIR = path.join(PROJECT_DIR, 'cache');
 
 // Disks downloaded from the image repository may ship an EEPROM boot program
 // ("EFI", e.g. Fuchas / MineOS). It is stored next to the disk and named after it.
 function templateEfiName(diskFile) {
-  const base = String(diskFile || '').replace(/\.ocd$/i, '');
+  const base = String(diskFile || '').replace(/\.(ocd|ocf)$/i, '');
   if (!/^[A-Za-z0-9._-]+$/.test(base)) return null;
   return fs.existsSync(path.join(DISKS_DIR, 'eeprom', base + '.efi')) ? base + '.efi' : null;
 }
@@ -98,6 +99,46 @@ function applyTemplateEfi(vmName, tplFile, hardware) {
   fs.mkdirSync(vmDir, { recursive: true });
   fs.copyFileSync(path.join(DISKS_DIR, 'eeprom', efi), path.join(vmDir, efi));
   if (!hardware.eeprom || hardware.eeprom === 'built-in') hardware.eeprom = efi;
+}
+
+// Read label + locked flag from an .ocf system floppy image
+function readOcfHeader(fullPath) {
+  try {
+    const fd = fs.openSync(fullPath, 'r');
+    const buf = Buffer.alloc(26);
+    fs.readSync(fd, buf, 0, 26, 0);
+    fs.closeSync(fd);
+    if (buf.length < 26 || buf.subarray(0, 8).toString('ascii') !== 'OCFLOPPY') return null;
+    const flags = buf[9];
+    const label = buf.subarray(10, 26).toString('ascii').replace(/\0/g, '') || path.basename(fullPath, '.ocf');
+    return { label, locked: (flags & 2) !== 0 };
+  } catch {
+    return null;
+  }
+}
+
+// Built-in textual floppy templates plus downloaded system floppy images (.ocf)
+function allFloppyTemplates() {
+  const out = {};
+  for (const [key, tpl] of Object.entries(floppyTemplates)) out[key] = tpl;
+  try {
+    if (fs.existsSync(FLOPPIES_DIR)) {
+      for (const fname of fs.readdirSync(FLOPPIES_DIR)) {
+        if (!fname.toLowerCase().endsWith('.ocf')) continue;
+        const full = path.join(FLOPPIES_DIR, fname);
+        if (!fs.statSync(full).isFile()) continue;
+        const hdr = readOcfHeader(full);
+        if (!hdr) continue;
+        out['ocf:' + fname.replace(/\.ocf$/i, '')] = {
+          label: hdr.label || fname,
+          locked: hdr.locked,
+          file: fname,
+          eeprom: templateEfiName(fname),
+        };
+      }
+    }
+  } catch { /* ignore unreadable floppy folder */ }
+  return out;
 }
 
 const EMU_SCRIPT = path.join(PROJECT_DIR, 'oc-emulator.lua');
@@ -1746,25 +1787,33 @@ async function handleApi(req, res, body) {
               diskIO.saveFloppy(floppyPath, { label: 'Floppy', files, size, locked: false });
               spec.hardware.floppy = 'floppy.ocf';
               delete spec.hardware.floppySize;
-            } else if (floppyTemplates[tplName]) {
-              const tpl = floppyTemplates[tplName];
-              // Convert the template files to the expected format
-              const files = {};
-              for (const [fpath, content] of Object.entries(tpl.files)) {
-                files[fpath] = { type: 'file', content: content, modified: Date.now() / 1000 };
-              }
-              // Add directory entries
-              files['/'] = { type: 'directory', modified: Date.now() / 1000 };
-              for (const fpath of Object.keys(tpl.files)) {
-                const parts = fpath.split('/').filter(Boolean);
-                let p = '';
-                for (let i = 0; i < parts.length - 1; i++) {
-                  p += '/' + parts[i];
-                  if (!files[p]) files[p] = { type: 'directory', modified: Date.now() / 1000 };
+            } else {
+              const tpl = allFloppyTemplates()[tplName];
+              if (tpl && tpl.file) {
+                // Downloaded system floppy image (from the disk image repository)
+                const src = path.join(FLOPPIES_DIR, tpl.file);
+                if (fs.existsSync(src)) fs.copyFileSync(src, floppyPath);
+                spec.hardware.floppy = 'floppy.ocf';
+                applyTemplateEfi(spec.name, tpl.file, spec.hardware);
+              } else if (tpl) {
+                // Convert the built-in template files to the expected format
+                const files = {};
+                for (const [fpath, content] of Object.entries(tpl.files)) {
+                  files[fpath] = { type: 'file', content: content, modified: Date.now() / 1000 };
                 }
+                // Add directory entries
+                files['/'] = { type: 'directory', modified: Date.now() / 1000 };
+                for (const fpath of Object.keys(tpl.files)) {
+                  const parts = fpath.split('/').filter(Boolean);
+                  let p = '';
+                  for (let i = 0; i < parts.length - 1; i++) {
+                    p += '/' + parts[i];
+                    if (!files[p]) files[p] = { type: 'directory', modified: Date.now() / 1000 };
+                  }
+                }
+                diskIO.saveFloppy(floppyPath, { label: tpl.label || tplName, files, size: 512 * 1024, locked: tpl.locked === true });
+                spec.hardware.floppy = 'floppy.ocf';
               }
-              diskIO.saveFloppy(floppyPath, { label: tpl.label || tplName, files, size: 512 * 1024, locked: tpl.locked === true });
-              spec.hardware.floppy = 'floppy.ocf';
             }
           }
           const config = vmManager.create(spec);
@@ -1840,26 +1889,43 @@ async function handleApi(req, res, body) {
                   return json(res, { error: 'Failed to create floppy: ' + e.message }, 500);
                 }
                 delete patch.hardware.floppySize;
-              } else if (floppyTemplates[tplName]) {
-                const tpl = floppyTemplates[tplName];
-                const files = {};
-                for (const [fpath, content] of Object.entries(tpl.files)) {
-                  files[fpath] = { type: 'file', content: content, modified: Date.now() / 1000 };
-                }
-                files['/'] = { type: 'directory', modified: Date.now() / 1000 };
-                for (const fpath of Object.keys(tpl.files)) {
-                  const parts = fpath.split('/').filter(Boolean);
-                  let p = '';
-                  for (let i = 0; i < parts.length - 1; i++) {
-                    p += '/' + parts[i];
-                    if (!files[p]) files[p] = { type: 'directory', modified: Date.now() / 1000 };
+              } else {
+                const tpl = allFloppyTemplates()[tplName];
+                if (tpl && tpl.file) {
+                  const src = path.join(FLOPPIES_DIR, tpl.file);
+                  try {
+                    fs.copyFileSync(src, floppyPath);
+                    patch.hardware.floppy = 'floppy.ocf';
+                  } catch (e) {
+                    return json(res, { error: 'Failed to create floppy: ' + e.message }, 500);
                   }
-                }
-                try {
-                  diskIO.saveFloppy(floppyPath, { label: tpl.label || tplName, files, size: 2048 * 1024, locked: tpl.locked === true });
-                  patch.hardware.floppy = 'floppy.ocf';
-                } catch (e) {
-                  return json(res, { error: 'Failed to create floppy: ' + e.message }, 500);
+                  const merged = {
+                    eeprom: patch.hardware.eeprom !== undefined
+                      ? patch.hardware.eeprom
+                      : (vmManager.getConfig(vmName) || { hardware: {} }).hardware.eeprom,
+                  };
+                  applyTemplateEfi(vmName, tpl.file, merged);
+                  if (merged.eeprom) patch.hardware.eeprom = merged.eeprom;
+                } else if (tpl) {
+                  const files = {};
+                  for (const [fpath, content] of Object.entries(tpl.files)) {
+                    files[fpath] = { type: 'file', content: content, modified: Date.now() / 1000 };
+                  }
+                  files['/'] = { type: 'directory', modified: Date.now() / 1000 };
+                  for (const fpath of Object.keys(tpl.files)) {
+                    const parts = fpath.split('/').filter(Boolean);
+                    let p = '';
+                    for (let i = 0; i < parts.length - 1; i++) {
+                      p += '/' + parts[i];
+                      if (!files[p]) files[p] = { type: 'directory', modified: Date.now() / 1000 };
+                    }
+                  }
+                  try {
+                    diskIO.saveFloppy(floppyPath, { label: tpl.label || tplName, files, size: 2048 * 1024, locked: tpl.locked === true });
+                    patch.hardware.floppy = 'floppy.ocf';
+                  } catch (e) {
+                    return json(res, { error: 'Failed to create floppy: ' + e.message }, 500);
+                  }
                 }
               }
             }
@@ -1945,14 +2011,16 @@ async function handleApi(req, res, body) {
     // /api/floppy/templates — list all floppy templates with metadata
     if (parts[1] === 'floppy' && parts[2] === 'templates' && method === 'GET') {
       const list = [];
-      for (const [key, tpl] of Object.entries(floppyTemplates)) {
+      for (const [key, tpl] of Object.entries(allFloppyTemplates())) {
         list.push({
           key,
           label: tpl.label,
           locked: tpl.locked === true,
           disabled: tpl.disabled === true,
           disabledReason: tpl.disabledReason || null,
-          fileCount: Object.keys(tpl.files).length,
+          file: tpl.file || null,
+          eeprom: tpl.eeprom || null,
+          fileCount: tpl.files ? Object.keys(tpl.files).length : 0,
         });
       }
       return json(res, list);

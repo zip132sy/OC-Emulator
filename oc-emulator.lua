@@ -5297,8 +5297,8 @@ local function resolveBootAddress()
     floppy = floppy,
   }
   -- Find the first non-empty bootable device; remember a configured but empty
-  -- volume as a fallback so EEPROM-only systems (MiniOS) can boot and install
-  -- their files onto a fresh floppy.
+  -- volume as a fallback so EEPROM-only systems can boot and install their
+  -- files onto a fresh floppy.
   local fallbackAddr, fallbackDev
   for _, dev in ipairs(order) do
     local addr = deviceMap[dev]

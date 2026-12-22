@@ -74,6 +74,8 @@ const Wizard = (() => {
       { value: 'wireless_t2',   labelKey: 'hw.option-wireless-t2' },
     ],
   };
+  // Static floppy options (rebuilt with downloaded system floppy images on open)
+  const BASE_FLOPPY_OPTIONS = OPTIONS.floppy.map((o) => ({ ...o }));
 
   // Wireless signal strength: 1 = isolated, >= 2 = can reach other VMs
   function modemStrengthOptions() {
@@ -383,7 +385,20 @@ const Wizard = (() => {
       });
     }
     const floppySel = body.querySelector('#wz-floppy');
-    if (floppySel) floppySel.addEventListener('change', () => { hw.floppy = floppySel.value; });
+    if (floppySel) {
+      floppySel.addEventListener('change', () => {
+        hw.floppy = floppySel.value;
+        // A system floppy may require its own EEPROM boot program (e.g. MiniOS)
+        const opt = OPTIONS.floppy.find((o) => o.value === hw.floppy);
+        if (opt && opt.eeprom) {
+          hw.eeprom = opt.eeprom;
+          hw.eepromAuto = true;
+        } else if (hw.eepromAuto) {
+          hw.eeprom = 'built-in';
+          hw.eepromAuto = false;
+        }
+      });
+    }
     const eepromSel = body.querySelector('#wz-eeprom');
     if (eepromSel) {
       eepromSel.addEventListener('change', () => {
@@ -580,17 +595,34 @@ const Wizard = (() => {
       }
     } catch (e) { /* fallback to defaults */ }
 
-    // The OpenOS floppy template is built from the downloaded sources; take its
-    // label (e.g. "OpenOS 1.8.10") so the wizard shows the version too
+    // Load floppy templates (built-in + downloaded system floppy images) and
+    // rebuild the option list so new system floppies appear immediately.
+    OPTIONS.floppy = BASE_FLOPPY_OPTIONS.map((o) => ({ ...o }));
     try {
       const floppies = await App.api('floppy/templates');
-      const openosTpl = Array.isArray(floppies) ? floppies.find((f) => f.key === 'OpenOS') : null;
-      const opt = OPTIONS.floppy.find((o) => o.value === 'OpenOS');
-      if (opt && openosTpl && openosTpl.label) {
-        opt.label = openosTpl.label;
-        delete opt.labelKey;
+      if (Array.isArray(floppies) && floppies.length) {
+        const byKey = new Map(floppies.map((f) => [f.key, f]));
+        for (const o of OPTIONS.floppy) {
+          const api = byKey.get(o.value);
+          if (api && api.label && o.value === 'OpenOS') {
+            o.label = api.label;
+            delete o.labelKey;
+          }
+          if (api && api.eeprom) o.eeprom = api.eeprom;
+        }
+        const extra = floppies
+          .filter((f) => f.key !== 'empty' && !OPTIONS.floppy.some((o) => o.value === f.key))
+          .map((f) => ({
+            value: f.key,
+            label: f.label || f.key,
+            disabled: f.disabled === true,
+            eeprom: f.eeprom || null,
+          }));
+        const emptyOpt = OPTIONS.floppy.filter((o) => o.value === 'empty');
+        const rest = OPTIONS.floppy.filter((o) => o.value !== 'empty');
+        OPTIONS.floppy = [...rest, ...extra, ...emptyOpt];
       }
-    } catch (e) { /* keep the static label */ }
+    } catch (e) { /* keep the static list */ }
 
     Modal.open({
       title: T('wizard.title', '新建虚拟机'),
