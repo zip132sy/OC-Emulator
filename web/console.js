@@ -2612,8 +2612,26 @@ const Console = (() => {
     const code = mapKeyCode(e);
     if (code == null) return;
     e.preventDefault();
-    // char is the Unicode code point (a number), or 0 for keys without one
-    const charCode = (e.key && e.key.length === 1) ? e.key.charCodeAt(0) : 0;
+    // char is the Unicode code point (a number), or 0 for keys without one.
+    // Some IMEs report letter keys as "Process"/"Unidentified" with no character;
+    // recover the printable character from the physical scan code so WASD/J and
+    // shell input still work while an input method is active.
+    let charCode = (e.key && e.key.length === 1) ? e.key.charCodeAt(0) : 0;
+    if (!charCode) {
+      const base = {
+        0x1E: 'a', 0x30: 'b', 0x2E: 'c', 0x20: 'd', 0x12: 'e', 0x21: 'f', 0x22: 'g', 0x23: 'h',
+        0x17: 'i', 0x24: 'j', 0x25: 'k', 0x26: 'l', 0x32: 'm', 0x31: 'n', 0x18: 'o', 0x19: 'p',
+        0x10: 'q', 0x13: 'r', 0x1F: 's', 0x14: 't', 0x16: 'u', 0x2F: 'v', 0x11: 'w', 0x2D: 'x',
+        0x15: 'y', 0x2C: 'z',
+        0x02: '1', 0x03: '2', 0x04: '3', 0x05: '4', 0x06: '5', 0x07: '6',
+        0x08: '7', 0x09: '8', 0x0A: '9', 0x0B: '0', 0x39: ' ',
+      }[code];
+      if (base) {
+        const caps = typeof e.getModifierState === 'function' && e.getModifierState('CapsLock');
+        const upper = base >= 'a' && base <= 'z' && (!!e.shiftKey !== !!caps);
+        charCode = (upper ? base.toUpperCase() : base).charCodeAt(0);
+      }
+    }
     sendInput(vmName, { event: e.type === 'keyup' ? 'key_up' : 'key_down', char: charCode, code });
   }
 
