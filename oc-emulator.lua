@@ -3200,6 +3200,114 @@ internet.request = function(url, postData, headers)
   handle.finishConnect = function() return true end
   return handle
 end
+-- Non-blocking variant of internet.request: returns immediately with a handle.
+-- Guest code polls handle.isDone() and then reads the body without blocking the
+-- render/input loop; net_response is dispatched on the next computer.pullSignal.
+internet.requestAsync = function(url, postData, headers)
+  local handle = {
+    tag = "internet_request_async",
+    _done = false,
+    _closed = false,
+    _data = "",
+    _pos = 1,
+    _status = 0,
+    _statusText = "",
+    _headers = {},
+    _err = nil,
+    _reqId = nil,
+  }
+  handle.isDone = function() return handle._closed or handle._done end
+  handle.getError = function() return handle._err end
+  handle.finishConnect = function()
+    if handle._err then return nil, handle._err end
+    if handle._closed then return nil, "closed" end
+    return handle._done
+  end
+  handle.response = function()
+    return handle._status, handle._statusText, handle._headers
+  end
+  handle.read = function(n)
+    if not handle._done or handle._err then return nil end
+    if handle._closed or handle._pos > #handle._data then return nil end
+    if n and n < math.huge and n == math.floor(n) then
+      if n <= 0 then return nil end
+      local chunk = handle._data:sub(handle._pos, handle._pos + n - 1)
+      handle._pos = handle._pos + #chunk
+      if #chunk == 0 then return nil end
+      return chunk
+    else
+      local all = handle._data:sub(handle._pos)
+      handle._pos = #handle._data + 1
+      if all == "" then return nil end
+      return all
+    end
+  end
+  handle.close = function()
+    handle._closed = true
+    if handle._reqId then
+      pendingNetCallbacks[handle._reqId] = nil
+      handle._reqId = nil
+    end
+  end
+
+  if not jsonIO then
+    local ok, res, err = pcall(internet.request, url, postData, headers)
+    handle._done = true
+    if not ok then
+      handle._err = tostring(res)
+    elseif not res then
+      handle._err = tostring(err or "request failed")
+    else
+      local okr, st, stt, hd = pcall(res.response)
+      if okr then
+        handle._status = st or 0
+        handle._statusText = stt or ""
+        handle._headers = hd or {}
+      end
+      local parts = {}
+      if res.read then
+        for _ = 1, 100000 do
+          local okc, chunk = pcall(res.read, 4096)
+          if not okc or not chunk or chunk == "" then break end
+          parts[#parts + 1] = chunk
+        end
+      end
+      handle._data = table.concat(parts)
+      if res.close then pcall(res.close) end
+    end
+    return handle
+  end
+
+  pendingNetId = pendingNetId + 1
+  local reqId = "req_" .. pendingNetId
+  handle._reqId = reqId
+  local method = (postData and postData ~= "") and "POST" or "GET"
+  pendingNetCallbacks[reqId] = function(msg)
+    if handle._closed then return end
+    if msg.error then
+      handle._err = tostring(msg.error)
+      handle._status = msg.status or 0
+      handle._statusText = msg.statusText or "Error"
+    else
+      handle._status = msg.status or 0
+      handle._statusText = msg.statusText or "OK"
+      handle._headers = msg.headers or {}
+      handle._data = table.concat(msg.chunks or {})
+    end
+    handle._pos = 1
+    handle._done = true
+    handle._reqId = nil
+  end
+  sendToServer({
+    type = "net_request",
+    url = url,
+    method = method,
+    postData = postData,
+    headers = headers,
+    reqId = reqId,
+  })
+  return handle
+end
 internet.connect = function(addr, port)
   local handle = { closed = false, _err = nil, _socket = nil }
 
